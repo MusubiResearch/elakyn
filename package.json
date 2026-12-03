@@ -1,0 +1,1 @@
+{ "name": "elakyn", "private": true, "workspaces": ["packages/*"] }

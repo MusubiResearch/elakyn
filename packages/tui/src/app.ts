@@ -1,0 +1,716 @@
+// Kin's terminal face (v0.3). Knows nothing about models or disks: main.ts wires it to the core.
+// Design rules (borrowed from Hark): answer first, one thing per message, cards for anything you act on,
+// live cards for work you can watch, nothing shouts, nothing blocks you except a real question.
+// v0.3 (see 01_research/tui-ux-teardown.md): multiline composer with history, / and @ menus, esc to stop,
+// queued messages, folded tool rows, inline diffs, a plan strip, models in the palette, one shared motion clock.
+// v0.4: the clean "ink" palette (OpenCode/Grok-style neutrals, madder is the only glow) and micro-animations:
+// fade-ins, a breathing gutter while Kin talks, a live caret, ✓ pops, smooth plan bar, sliding toasts, a breathing gate.
+// v0.5: a launch screen (the ELAKYN wordmark stitched in by a red thread, then home: tips, recent threads, her brief)
+// and Kin's spindle in the sidebar, whose thread turns while she works.
+// v0.6: threads run in parallel (each its own queue, stop and status), a dashboard of every thread (ctrl+\\) with peek,
+// reply and dispatch (after Grok Build's Agent Dashboard), saved sessions you can resume (ctrl+r), and a compact spindle.
+// Every tween is time-based on the one clock and stops when nothing moves; ELAKYN_MOTION=off makes them instant.
+import { BoxRenderable, TextRenderable, ScrollBoxRenderable, InputRenderable, InputRenderableEvents, MarkdownRenderable, SyntaxStyle,
+  TextAttributes, StyledText, t, fg, bg, bold, type CliRenderer, type TextChunk } from "@opentui/core";
+import { clean } from "../../kin/src/safety.ts"; // nothing a model, tool or spool says can drive the terminal
+import { theme, SPIN, md, FRAME_MS, TICK_MS, motion, mix, easeOut, breath, EIGHTHS } from "./theme.ts";
+import { Composer, type Slash } from "./composer.ts";
+import { wordmark, spindle, emblem, sheen, band, TAGLINE, TIPS } from "./brand.ts";
+import { rank, marks } from "./fuzzy.ts";
+import { parsePatch, makePatch, stats, type Row } from "./diff.ts";
+export type { Slash } from "./composer.ts";
+export type Answer = "once" | "always" | "deny";
+export interface SpoolRow { id: string; state: "idle" | "warm" | "busy" | "off" }
+export interface Status { model: string; memory: number; grants: number; idle: string }
+export interface Handlers {
+  onSubmit(text: string, thread: string, mentions: string[]): void | Promise<void>;
+  onInterrupt?(thread: string): void; onThread?(name: string): void; onModel?(name: string): void; onQuit?(): void;
+  files?(): string[];
+  /** Saved sessions for this workspace (newest first) and what to do when you pick one. */
+  sessions?(): SessionRow[]; onResume?(id: string): void;
+}
+export interface Command { name: string; hint: string; run(): void | Promise<void> }
+export interface Reply { append(t: string): void; set(t: string): void; done(): void; readonly stopped: boolean }
+export interface Tool { output(text: string): void; done(ok?: boolean, summary?: string): void }
+export interface Work { step(label: string): void; tool(name: string, detail?: string): Tool; finish(summary: string, ok?: boolean): void }
+export interface SessionRow { id: string; title: string; age: string; turns: number; thread: string }
+export type ThreadState = "needs" | "working" | "done" | "idle";
+export interface PlanItem { text: string; state: "pending" | "active" | "done" }
+export type DiffInput = string | { before: string; after: string };
+
+const st = (chunks: TextChunk[]) => new StyledText(chunks);
+const ANSWERS: { a: Answer; label: string }[] = [{ a: "once", label: "Allow once" }, { a: "always", label: "Always" }, { a: "deny", label: "Deny" }];
+const DIFF_FOLD = 12, TOOL_FOLD = 8;
+const secs = (ms: number) => ms < 100 ? "" : ms < 1000 ? `${(ms / 1000).toFixed(1)}s` : ms < 60_000 ? `${Math.round(ms / 100) / 10}s` : `${Math.floor(ms / 60_000)}m ${Math.round(ms / 1000) % 60}s`;
+export const mentionsIn = (s: string) => [...s.matchAll(/(?:^|\s)@([\w./\-#~]+)/g)].map(m => m[1]);
+
+export class App {
+  private r: CliRenderer; private h: Handlers; private style: SyntaxStyle;
+  private logo!: TextRenderable; private spindleText!: TextRenderable; private spin = 0; private spinAnim?: () => void;
+  private homeBox?: BoxRenderable; private homeStops: (() => void)[] = []; private logoAnim?: () => void; private side: BoxRenderable; private spoolList: TextRenderable; private threadList: TextRenderable; private crumb: TextRenderable; private modelPill: TextRenderable;
+  private body: BoxRenderable; private feeds = new Map<string, ScrollBoxRenderable>(); private active = "main"; private unread = new Set<string>();
+  private secretP?: { box: BoxRenderable; dots: TextRenderable; buf: string; resolve(v?: string): void };
+  private commands: Command[] = []; private slash: Slash[] = []; private models: string[] = [];
+  private pick?: { box: BoxRenderable; filter: InputRenderable; list: BoxRenderable; shown: Command[]; at: number; q: string; source: (q: string) => Command[] };
+  readonly composer: Composer; private footL: TextRenderable; private footR: TextRenderable; private toastBox: BoxRenderable;
+  private planBox: BoxRenderable; private planText: TextRenderable; private planItems: PlanItem[] | null = null; private planOpen = true;
+  private queueLine: TextRenderable; private queues = new Map<string, string[]>(); private busyT = new Set<string>(); private labels = new Map<string, string>();
+  private lives = new Map<string, Reply & { stop(): void }>(); private lastReply = new Map<string, string>(); private updated = new Map<string, number>(); private titles = new Map<string, string>(); private seen = new Set<string>();
+  private pendingThread = ""; private dash?: { box: BoxRenderable; list: TextRenderable; peek: TextRenderable; input: InputRenderable; head: TextRenderable; at: number; rows: string[] };
+  private get queue() { let q = this.queues.get(this.active); if (!q) this.queues.set(this.active, q = []); return q; }
+  private get inflight() { return this.busyT.has(this.active); }
+  private get live() { return this.lives.get(this.active); }
+  private anims = new Set<() => void>(); private clock?: ReturnType<typeof setInterval>; private frame = 0;
+  private st: Status = { model: "—", memory: 0, grants: 0, idle: "awake" }; private busyLabel = ""; private busyAnim?: () => void;
+  private pending?: { resolve(a: Answer): void; card: BoxRenderable; buttons: TextRenderable; pick: number; what: string; breathe(): void };
+  private folds = new Set<(open: boolean) => void>(); private expanded = false;
+
+  constructor(r: CliRenderer, h: Handlers) {
+    this.r = r; this.h = h; r.setBackgroundColor(theme.bg); this.style = SyntaxStyle.fromStyles(md() as any, (r as any).nativeScene);
+    const root = new BoxRenderable(r, { flexDirection: "column", width: "100%", height: "100%", backgroundColor: theme.bg });
+    const head = new BoxRenderable(r, { height: 1, flexDirection: "row", paddingLeft: 2, paddingRight: 2, flexShrink: 0 });
+    this.logo = new TextRenderable(r, { content: "", flexShrink: 0 }); head.add(this.logo); this.logo.visible = false;
+    this.crumb = new TextRenderable(r, { content: "", fg: theme.dim, flexGrow: 1 });
+    this.modelPill = new TextRenderable(r, { content: "", fg: theme.dim, flexShrink: 0 });
+    head.add(this.crumb); head.add(this.modelPill);
+
+    this.body = new BoxRenderable(r, { flexGrow: 1, flexDirection: "row", marginTop: 1 });
+    this.side = new BoxRenderable(r, { width: 22, flexDirection: "column", paddingLeft: 2, paddingRight: 1, gap: 1, backgroundColor: theme.bg, flexShrink: 0, border: ["right"], borderColor: theme.line });
+    const label = (s: string) => new TextRenderable(r, { content: s.toLowerCase(), fg: theme.faint });
+    this.threadList = new TextRenderable(r, { content: "" }); this.spoolList = new TextRenderable(r, { content: "" });
+    this.spindleText = new TextRenderable(r, { content: "" }); this.side.add(this.spindleText);
+    this.side.add(label("THREADS")); this.side.add(this.threadList); this.side.add(label("SPOOLS")); this.side.add(this.spoolList);
+    this.side.visible = r.width >= 96; this.body.add(this.side);
+
+    this.planBox = new BoxRenderable(r, { flexDirection: "column", marginLeft: 2, marginRight: 2, paddingLeft: 2, paddingRight: 1, border: ["left"], borderColor: theme.lineHi, flexShrink: 0, marginBottom: 1 });
+    this.planText = new TextRenderable(r, { content: "" }); this.planBox.add(this.planText); this.planBox.visible = false;
+    this.queueLine = new TextRenderable(r, { content: "", marginLeft: 4, height: 1, flexShrink: 0 }); this.queueLine.visible = false;
+    this.composer = new Composer(r, { onSubmit: s => this.submit(s), slash: () => this.slash, files: () => this.h.files?.() ?? [], onChange: () => this.paintStatus() });
+    const foot = new BoxRenderable(r, { height: 1, flexDirection: "row", marginLeft: 4, marginRight: 4, flexShrink: 0 });
+    this.footL = new TextRenderable(r, { content: "", flexGrow: 1 }); this.footR = new TextRenderable(r, { content: "", flexShrink: 0 });
+    foot.add(this.footL); foot.add(this.footR);
+    this.toastBox = new BoxRenderable(r, { position: "absolute", right: 3, bottom: 6, flexDirection: "column", gap: 1, zIndex: 50, alignItems: "flex-end" });
+    for (const x of [head, this.body, this.planBox, this.queueLine, this.composer.box, foot]) root.add(x);
+    r.root.add(root); r.root.add(this.toastBox); r.root.add(this.composer.pop);
+    this.thread("main"); this.setSpools([]); this.paintMark();
+
+    r.keyInput.on("keypress", (k: any) => this.key(k));
+    // a pasted key goes into the hidden field, never into the composer, its history, or the transcript
+    r.keyInput.on("paste", (e: any) => { if (!this.secretP) return; e.preventDefault?.(); e.stopPropagation?.();
+      const text = new TextDecoder().decode(e.bytes ?? new Uint8Array()).replace(/[\r\n]+$/, ""); this.secretP.buf += text; this.paintSecret(); });
+    this.composer.focus(); this.paintStatus();
+  }
+
+  // ---------- motion: one clock, only running while something moves ----------
+  private anim(fn: () => void) {
+    this.anims.add(fn); if (!this.clock) this.clock = setInterval(() => { this.frame = Math.floor(Date.now() / FRAME_MS); for (const f of [...this.anims]) f(); }, TICK_MS);
+    return () => { this.anims.delete(fn); if (!this.anims.size && this.clock) { clearInterval(this.clock); this.clock = undefined; } };
+  }
+  /** Run fn(k) with k easing 0→1 over ms, then done(). Instant when motion is off. */
+  private tween(ms: number, fn: (k: number) => void, done?: () => void): () => void {
+    if (!motion.on || ms <= 0) { fn(1); done?.(); return () => {}; }
+    const t0 = Date.now(); let stop = () => {};
+    stop = this.anim(() => { const k = easeOut((Date.now() - t0) / ms); fn(k); if (k >= 1) { stop(); done?.(); } }); fn(0); return stop;
+  }
+  /** Header mark: steady madder when awake; a slow breath while she works on her own (tidy, reflect, dream, prep). */
+  private paintLogo(_k: number) { this.logo.content = ""; }
+  /** A slow light sweeping across a label: madder at the head, fading to dim. */
+  private shimmer(s: string, base = theme.dim): TextChunk[] {
+    const head = this.frame % (s.length + 8) - 2;
+    return [...s].map((c, i) => { const d = Math.abs(i - head); return fg(d === 0 ? theme.kin : d === 1 ? theme.kinSoft : d === 2 ? theme.soft : base)(c); });
+  }
+
+  // ---------- brand: the spindle and the launch screen ----------
+  /** Kin's spindle at the top of the sidebar. Still when she rests; the red thread travels while she works. */
+  private paintMark() {
+    const working = this.labels.size > 0 || this.busyT.size > 0 || this.st.idle !== "awake";
+    const n = this.busyT.size, label = this.busyLabel || (n > 1 ? `${n} threads working` : n ? "working" : this.st.idle);
+    this.spindleText.content = st([fg(theme.text)(bold("Kin")), fg(theme.bg)("\n"), fg(working ? theme.warn : theme.dim)(label.slice(0, 17))]);
+    if (working && !this.spinAnim) { let last = 0; this.spinAnim = this.anim(() => { const k = Math.floor(Date.now() / 140); if (k !== last) { last = k; this.spin = (this.spin + 1) % 6; this.paintStatus(); this.paintThreads(); this.paintDash(); } }); }
+    if (!working && this.spinAnim) { this.spinAnim(); this.spinAnim = undefined; }
+  }
+  /** The spindle at its smallest, lying on its side (╺▐█▌╸): the only place the mark shows in a session, and only
+   *  while she works. The red thread travels across the cop like Grok's ⁚ spinner. */
+  private mini(): TextChunk[] {
+    return [fg(theme.faint)("╺"), ...["▐", "█", "▌"].map((c, x) => fg(band(1, x, this.spin) ? theme.kin : mix(theme.kin, theme.bg, 0.5))(c)), fg(theme.faint)("╸ ")];
+  }
+
+  /** The launch screen. A red thread runs left to right and the wordmark is woven in behind its needle;
+   *  then the tagline, her brief, tips and recent threads fade up. Your first message (or a thread switch) leaves it. */
+  /** The first moment (after Grok Build's welcome): no sidebar, no chrome. One quiet box in the middle of the screen,
+   *  Kin's emblem on the left; on the right the ELAKYN wordmark (stitched in by her thread), who made it, her one line
+   *  to you, and the four things you can do. A tip and the prompt sit under it. It steps down on small terminals:
+   *  under 80 cols the emblem goes, under 24 rows the wordmark becomes plain text. */
+  home(o: { version?: string; brief?: string[]; sessions?: SessionRow[]; where?: string } = {}) {
+    if (this.homeBox) this.leaveHome(true);
+    const wide = this.r.width >= 80, tall = this.r.height >= 24;
+    const outer = new BoxRenderable(this.r, { flexGrow: 1, flexDirection: "column", alignItems: "center", justifyContent: "center" });
+    const box = new BoxRenderable(this.r, { flexDirection: "row", border: true, borderStyle: "rounded", borderColor: theme.bg, paddingLeft: 3, paddingRight: 4, paddingTop: 1, paddingBottom: 1, gap: 4, alignItems: "center" });
+    const em = new TextRenderable(this.r, { content: "", flexShrink: 0 }); em.visible = wide;
+    const right = new BoxRenderable(this.r, { flexDirection: "column" });
+    const art = ["Elakyn"], W = 46;
+    const mark = new TextRenderable(this.r, { content: "", width: W }); const thread = new TextRenderable(this.r, { content: "", width: W }); thread.visible = false;
+    const tag = new TextRenderable(this.r, { content: "" }); const line = new TextRenderable(this.r, { content: "", marginTop: 1, wrapMode: "word", maxWidth: W } as any);
+    const menu = new TextRenderable(this.r, { content: "", marginTop: 1 });
+    for (const x of [mark, thread, tag, line, menu]) right.add(x as any); box.add(em); box.add(right);
+    const tip = new TextRenderable(this.r, { content: "", marginTop: 1 }); outer.add(box); outer.add(tip);
+    for (const f of this.feeds.values()) f.visible = false; this.body.add(outer); this.homeBox = outer;
+    this.side.visible = false; this.crumb.content = st([fg(theme.dim)(o.where ?? "")]);
+    const t0 = Date.now(), cells = emblem(), R = cells.length, C = cells[0].length;
+    // emblem: the thread winds onto the cop bottom-up (k 0→1), then rests with a slow sheen like Grok's logo
+    const paintEm = (k: number) => { const secs = (Date.now() - t0) / 1000;
+      em.content = st(cells.flatMap((row, r) => [...(r ? [fg(theme.bg)("\n")] : []), ...row.map(([c, role], x) => {
+        const lit = k >= 1 ? sheen((x + (R - 1 - r)) / (C + R), secs) : 0;
+        if (role === "blank") return fg(theme.bg)(c);
+        if (role === "thread") { const wound = k * 5 > 4 - (r - 1) + x / C; if (!wound) return fg(theme.bg)(c);
+          const stripe = ((r + x) % 4) < 2; return fg(mix(stripe ? theme.kin : mix(theme.kin, theme.bg, 0.45), theme.kinSoft, lit))(c); }
+        return fg(mix(mix(theme.bg, theme.dim, Math.min(1, k * 1.4)), theme.text, lit))(c); })])); };
+    const sweep = { at: -99 };
+    // the name is plain type (the spindle is the logo): it writes itself in behind the winding thread
+    const paintArt = (needle: number) => { const name = art[0];
+      mark.content = st([...[...name].map((c, x) => { const age = needle - x * 2; if (age < 0) return fg(theme.bg)(" ");
+        const d = Math.abs(x * 2 - sweep.at); return fg(d < 1.5 ? theme.kinSoft : age < 2 ? theme.kinSoft : theme.text)(bold(c)); }),
+        fg(theme.faint)(o.version && needle > name.length * 2 ? `  v${o.version}` : "")]); };
+    const saved = o.sessions?.length ?? 0;
+    const items: [string, string, string][] = [["New thread", "", "enter"], ["Resume session", saved ? `${saved >= 4 ? "4+" : saved} saved` : "", "ctrl+r"], ["Dashboard", "", "ctrl+\\"], ["Commands", "", "ctrl+p"]];
+    const later = (k: number) => {
+      box.borderColor = mix(theme.bg, theme.line, k);
+      tag.content = st([fg(mix(theme.bg, theme.dim, k))(TAGLINE)]);
+      const said = (o.brief ?? []).filter(Boolean); line.content = st(said.length ? [fg(mix(theme.bg, theme.text, k))(said[0]), ...(said[1] ? [fg(mix(theme.bg, theme.dim, k))("  " + said.slice(1).join(" · "))] : [])] : []);
+      menu.content = st(items.flatMap(([l, h, key], i) => [...(i ? [fg(theme.bg)("\n")] : []), fg(mix(theme.bg, i ? theme.soft : theme.text, k))(l.padEnd(18)),
+        fg(mix(theme.bg, theme.faint, k))(h.padEnd(Math.max(1, W - 18 - key.length))), fg(mix(theme.bg, theme.dim, k))(key)]));
+    };
+    let tipAt = 0; const paintTip = (k: number) => { const [key, ...rest] = TIPS[tipAt % TIPS.length].split("  ");
+      tip.content = st([fg(mix(theme.bg, theme.soft, k))(key), fg(mix(theme.bg, theme.faint, k))("  " + rest.join("  "))]); };
+    later(0); paintTip(0); paintEm(0);
+    // ~1.1 s: thread winds the cop while the needle stitches ELAKYN; then the box, her line and the menu fade up
+    this.homeStops.push(this.tween(1100, k => { paintArt(k * 14); paintEm(k); }, () => {
+      this.homeStops.push(this.tween(200, k => paintArt(14 + 6 * k)), this.tween(420, later), this.tween(420, paintTip));
+      // at rest: the emblem's sheen (12 fps, Grok's cadence) and a slow light through the wordmark every 6 s
+      let last = -1; this.homeStops.push(this.anim(() => { const f = Math.floor((Date.now() - t0) / 83); if (f !== last) { last = f; paintEm(1); } }));
+      const iv = setInterval(() => { if (!this.homeBox) return;
+        this.tween(260, k => paintTip(1 - k), () => { tipAt++; this.tween(260, paintTip); });
+        this.tween(900, k => { sweep.at = -3 + k * 18; paintArt(20); }, () => { sweep.at = -99; paintArt(20); }); }, 9000);
+      this.homeStops.push(() => clearInterval(iv));
+    }));
+    if (!motion.on) { paintArt(20); paintEm(1); later(1); paintTip(1); }
+  }
+  get onHome() { return !!this.homeBox; }
+  private leaveHome(silent = false) {
+    const b = this.homeBox; if (!b) return; this.homeBox = undefined;
+    for (const s of this.homeStops) s(); this.homeStops = [];
+    this.body.remove(b); b.destroyRecursively(); if (!silent) for (const [n, f] of this.feeds) f.visible = n === this.active;
+    if (!silent) { this.side.visible = this.r.width >= 96; this.paintThreads(); }
+  }
+
+  // ---------- threads ----------
+  thread(name: string) {
+    if (this.homeBox && name !== this.active) this.leaveHome();
+    this.ensure(name); for (const [n, f] of this.feeds) f.visible = n === name && !this.homeBox;
+    this.active = name; this.unread.delete(name); this.seen.add(name); this.busyLabel = this.labels.get(name) ?? ""; this.composer.busy = !!this.busyLabel;
+    this.paintThreads(); this.paintQueue(); this.paintStatus(); this.paintMark(); this.h.onThread?.(name);
+  }
+  private ensure(name: string) {
+    if (this.feeds.has(name)) return;
+    const f = new ScrollBoxRenderable(this.r, { flexGrow: 1, stickyScroll: true, stickyStart: "bottom", backgroundColor: theme.bg,
+      verticalScrollbarOptions: { trackOptions: { foregroundColor: theme.line, backgroundColor: theme.bg } } as any,
+      contentOptions: { flexDirection: "column", paddingLeft: 3, paddingRight: 3, paddingTop: 0, paddingBottom: 1 } });
+    f.visible = false; this.feeds.set(name, f); this.body.add(f); this.paintThreads();
+  }
+  get threads() { return [...this.feeds.keys()]; }
+  get current() { return this.active; }
+  private paintThreads() {
+    if (!this.threadList) return;
+    this.threadList.content = st(this.threads.flatMap((n, i) => {
+      const on = n === this.active, s = this.stateOf(n);
+      const dot = s === "needs" ? fg(theme.warn)("◆") : s === "working" ? fg(theme.warn)(SPIN[this.frame % SPIN.length]) : on ? fg(theme.kin)("▍") : this.unread.has(n) ? fg(theme.kin)("•") : fg(theme.faint)(" ");
+      return [...(i ? [fg(theme.text)("\n")] : []), dot, fg(on ? theme.text : theme.dim)(" " + (n.length > 16 ? n.slice(0, 15) + "…" : n))];
+    }));
+    this.crumb.content = t`${fg(theme.soft)(this.titles?.get?.(this.active) ?? this.active)}`;
+  }
+
+  stateOf(n: string): ThreadState { return this.pending && this.pendingThread === n ? "needs" : this.busyT.has(n) ? "working" : this.unread.has(n) && this.lastReply.has(n) ? "done" : "idle"; }
+  /** A session's title shown in the dashboard and header (the first thing you said, or a /rename). */
+  setTitle(thread: string, title: string) { this.titles.set(thread, title); this.paintThreads(); this.paintDash(); }
+  /** Put a saved conversation back on screen as a thread (instantly, no fades). */
+  restore(thread: string, messages: { role: string; content: string }[], title?: string) {
+    const was = motion.on; motion.on = false;
+    try { this.ensure(thread); for (const m of messages) { if (m.role === "user") this.say("you", m.content, thread); else if (m.role === "assistant") this.say("kin", m.content, thread).done(); } }
+    finally { motion.on = was; } if (title) this.titles.set(thread, title); this.unread.delete(thread); this.thread(thread);
+  }
+
+  // ---------- messages ----------
+  private feed(th: string) { this.ensure(th); return this.feeds.get(th)!; }
+  private top(th: string) { return this.feed(th).getChildren?.().length ? 1 : 0; }
+  private mark(th: string) { if (th !== this.active) { this.unread.add(th); this.paintThreads(); } }
+
+  /** You: a right-aligned bubble (mentions and commands lit in madder). Kin: plain markdown with a quiet ◆ gutter. Note: one dim line. */
+  say(who: "you" | "kin" | "note", text = "", thread = this.active): Reply {
+    text = clean(text); const f = this.feed(thread); this.mark(thread); const top = this.top(thread);
+    const none: Reply = { append() {}, set() {}, done() {}, stopped: false };
+    this.updated.set(thread, Date.now());
+    if (who === "you") {
+      if (this.homeBox && thread === this.active) this.leaveHome();
+      // a quiet full-width block with a thin rule (OpenCode-style), fading up from the background
+      const blk = new BoxRenderable(this.r, { flexDirection: "row", marginTop: top, border: ["left"], borderColor: theme.lineHi, backgroundColor: theme.panel, paddingLeft: 1, paddingRight: 1 });
+      const words = text.split(/((?:^|(?<=\s))[@/][\w./\-#~]+)/g).filter(Boolean).map(p => ({ p, lit: /^[@/][\w]/.test(p) && (p[0] === "@" || text.startsWith(p)) }));
+      const line = new TextRenderable(this.r, { content: "", wrapMode: "word", flexGrow: 1 }); blk.add(line); f.add(blk);
+      this.tween(200, k => { line.content = st(words.map(w => fg(mix(theme.panel, w.lit ? theme.kinSoft : theme.text, k))(w.p)));
+        blk.backgroundColor = mix(theme.bg, theme.panel, k); blk.borderColor = mix(theme.bg, theme.lineHi, k); });
+      return none;
+    }
+    if (who === "note") {
+      const n = new TextRenderable(this.r, { content: text, fg: theme.bg, attributes: TextAttributes.ITALIC, wrapMode: "word", marginTop: top, paddingLeft: 2 }); f.add(n);
+      this.tween(220, k => { n.fg = mix(theme.bg, theme.dim, k); });
+      return none;
+    }
+    const row = new BoxRenderable(this.r, { flexDirection: "row", marginTop: top });
+    const gut = new TextRenderable(this.r, { content: "◆ ", fg: theme.kin, flexShrink: 0 }); row.add(gut);
+    // the gutter breathes while she's talking, then settles with a small flash when she's done
+    let stopGut: (() => void) | undefined = this.anim(() => { gut.fg = mix(theme.kin, theme.faint, 0.65 * breath(1400)); });
+    const settle = () => { stopGut?.(); stopGut = undefined; this.tween(320, k => { gut.fg = mix(theme.kinSoft, theme.kin, k); }); };
+    // a live caret at the end of the stream (left out inside an open code fence so it never lands in code)
+    const caret = () => (acc.match(/```/g)?.length ?? 0) % 2 ? "" : " ▍";
+    const col = new BoxRenderable(this.r, { flexDirection: "column", flexGrow: 1, flexShrink: 1 }); row.add(col); f.add(row);
+    // typing dots until the first word lands: a soft wave left to right
+    const dots = new TextRenderable(this.r, { content: t`${fg(theme.faint)("● ● ●")}` }); col.add(dots);
+    let stopDots: (() => void) | undefined = this.anim(() => { const p = Math.floor(this.frame / 2) % 4; dots.content = st([0, 1, 2].map(i => fg(i === p ? theme.kinSoft : i === p - 1 ? theme.soft : theme.faint)("● "))); });
+    let body: MarkdownRenderable | undefined, acc = text, queued = false, stopped = false, closed = false;
+    const paint = () => { queued = false; if (!body) { stopDots?.(); stopDots = undefined; col.remove(dots); dots.destroy();
+      body = new MarkdownRenderable(this.r, { content: acc + (closed ? "" : caret()), syntaxStyle: this.style, fg: theme.text, conceal: true, streaming: true }); col.add(body); } else body.content = acc + (closed ? "" : caret()); };
+    // batch tokens: at most one repaint per frame, however fast the model talks
+    const schedule = () => { if (!queued && !stopped) { queued = true; setTimeout(paint, 16); } };
+    if (text) paint();
+    const reply: Reply & { stop(): void } = {
+      append: s => { if (!stopped) { acc += clean(s); schedule(); } }, set: s => { if (!stopped) { acc = clean(s); schedule(); } },
+      done: () => { if (closed) return; closed = true; settle(); if (this.lives.get(thread) === reply) this.lives.delete(thread);
+        if (acc) { this.lastReply.set(thread, acc); this.updated.set(thread, Date.now()); if (thread !== this.active) this.unread.add(thread); this.paintThreads(); this.paintDash(); }
+        if (!acc && stopped) { stopDots?.(); stopDots = undefined; dots.content = t`${fg(theme.faint)("·")}`; }
+        else { if (queued || !body) paint(); body!.streaming = false; body!.content = acc; } },
+      get stopped() { return stopped; },
+      stop: () => { if (stopped || closed) return; stopped = true;
+        col.add(new TextRenderable(this.r, { content: t`${fg(theme.faint)("◼ stopped")}${fg(theme.faint)(" · what she had so far is kept")}` })); reply.done(); },
+    };
+    this.lives.set(thread, reply); return reply;
+  }
+
+  /** A summary card: a title and a few lines. Used for the wake-up brief. */
+  card(title: string, lines: string[], thread = this.active) {
+    const c = new BoxRenderable(this.r, { flexDirection: "column", border: ["left"], borderColor: theme.kin, backgroundColor: theme.panel, paddingLeft: 2, paddingRight: 2, marginTop: this.top(thread) });
+    const head = new TextRenderable(this.r, { content: "" }); c.add(head);
+    const rows = lines.map(() => new TextRenderable(this.r, { content: "", wrapMode: "word" })); for (const x of rows) c.add(x);
+    this.feed(thread).add(c); this.mark(thread);
+    // lines arrive one after another, each fading up (a 40 ms stagger)
+    this.tween(200 + 40 * lines.length, k => { const at = k * (200 + 40 * lines.length);
+      head.content = st([fg(mix(theme.panel, theme.text, Math.min(1, at / 200)))(bold(title))]);
+      rows.forEach((x, i) => { const q = Math.min(1, Math.max(0, (at - 40 * (i + 1)) / 200)); x.content = st([fg(mix(theme.panel, theme.kin, q))("• "), fg(mix(theme.panel, theme.soft, q))(lines[i])]); });
+      c.backgroundColor = mix(theme.bg, theme.panel, Math.min(1, at / 200)); });
+  }
+
+  // ---------- tool rows: one line per call, folded; click or ctrl+o to unfold ----------
+  private toolRow(parent: BoxRenderable, name: string, detail = ""): Tool {
+    const row = new BoxRenderable(this.r, { flexDirection: "column" });
+    const head = new TextRenderable(this.r, { content: "" });
+    const out = new TextRenderable(this.r, { content: "", fg: theme.dim, wrapMode: "char" });
+    const body = new BoxRenderable(this.r, { border: ["left"], borderColor: theme.faint, paddingLeft: 1, marginLeft: 1 }); body.add(out); body.visible = false;
+    row.add(head); row.add(body); parent.add(row);
+    const lines: string[] = []; const start = Date.now(); let state: "run" | "ok" | "fail" = "run", sum = "", open = false, mine = false, pop = 0, fade = 0;
+    const draw = () => {
+      const caret = lines.length ? (open ? "▾" : "▸") : " ", ms = secs(Date.now() - start);
+      const mark = state === "run" ? fg(theme.warn)(SPIN[this.frame % SPIN.length]) : state === "ok" ? fg(mix(theme.ok, theme.text, pop))("✓") : fg(mix(theme.kin, theme.text, pop))("✕");
+      const c = (x: string) => mix(theme.bg, x, fade);
+      head.content = st([fg(c(theme.faint))(caret + " "), fg(c(theme.soft))(bold(name.padEnd(6))), fg(c(theme.dim))(" " + detail), fg(theme.faint)("  "), mark,
+        fg(c(theme.faint))([sum, ms, lines.length && !open ? `${lines.length} line${lines.length > 1 ? "s" : ""}` : ""].filter(Boolean).map(x => " " + x).join(" ·"))]);
+      const shown = open && !this.expanded && lines.length > TOOL_FOLD ? [...lines.slice(0, TOOL_FOLD), `… ${lines.length - TOOL_FOLD} more · ctrl+o`] : lines;
+      out.content = shown.join("\n"); body.visible = open && lines.length > 0;
+    };
+    const setOpen = (v: boolean) => { if (!mine) open = v; draw(); };
+    head.onMouseDown = () => { open = !open; mine = true; draw(); };
+    this.folds.add(setOpen); open = this.expanded;
+    const stop = this.anim(draw); this.tween(180, k => { fade = k; draw(); }); draw();
+    return {
+      output: s => { lines.push(...clean(s).replace(/\n$/, "").split("\n")); if (lines.length > 400) lines.splice(0, lines.length - 400); draw(); },
+      done: (ok = true, summary = "") => { stop(); state = ok ? "ok" : "fail"; sum = summary; if (!ok && !mine) { open = true; mine = true; } fade = 1;
+        this.tween(360, k => { pop = 1 - k; draw(); }); }, // the mark lands bright, then settles into its colour
+    };
+  }
+  tool(name: string, detail = "", thread = this.active): Tool {
+    const wrap = new BoxRenderable(this.r, { flexDirection: "column", marginTop: this.top(thread), paddingLeft: 2 }); this.feed(thread).add(wrap); this.mark(thread);
+    return this.toolRow(wrap, name, detail);
+  }
+
+  /** A live card for work you can watch: steps tick off in place, tool rows sit inside, then it folds to one line. */
+  work(title: string, thread = this.active): Work {
+    const c = new BoxRenderable(this.r, { flexDirection: "column", border: ["left"], borderColor: theme.lineHi, paddingLeft: 2, marginTop: this.top(thread) });
+    const head = new TextRenderable(this.r, { content: "" }); const steps = new TextRenderable(this.r, { content: "", fg: theme.dim }); const tools = new BoxRenderable(this.r, { flexDirection: "column" });
+    c.add(head); c.add(steps); c.add(tools); this.feed(thread).add(c); this.mark(thread);
+    const done: string[] = []; let now = ""; const start = Date.now();
+    const draw = () => { head.content = st([fg(theme.warn)(SPIN[this.frame % SPIN.length] + " "), fg(theme.text)(bold(title)), fg(theme.faint)("  " + secs(Date.now() - start))]);
+      steps.content = st([...done.slice(-3).flatMap(d => [fg(theme.ok)("✓ "), fg(theme.dim)(d + "\n")]), ...(now ? this.shimmer("· " + now, theme.soft) : [])]); };
+    const stop = this.anim(draw); draw();
+    return { step: l => { if (now) done.push(now); now = l; draw(); },
+      tool: (n, d) => this.toolRow(tools, n, d),
+      finish: (summary, ok = true) => { stop(); if (now) done.push(now); now = "";
+        head.content = st([fg(ok ? theme.ok : theme.kin)(ok ? "✓ " : "✕ "), fg(theme.text)(bold(title)), fg(theme.dim)("  " + summary), fg(theme.faint)("  " + secs(Date.now() - start))]);
+        steps.visible = false; this.tween(400, k => { c.borderColor = mix(ok ? theme.ok : theme.kin, theme.line, k); }); } };
+  }
+
+  // ---------- diffs ----------
+  private diffBlock(path: string, input: DiffInput, title = true) {
+    const rows = parsePatch(typeof input === "string" ? input : makePatch(input.before, input.after)); const s = stats(rows);
+    const w = String(Math.max(0, ...rows.map(r => r.newNo ?? r.oldNo ?? 0))).length;
+    const box = new BoxRenderable(this.r, { flexDirection: "column", backgroundColor: theme.raised, paddingTop: 0 });
+    if (title) box.add(new TextRenderable(this.r, { bg: theme.raised, content: st([fg(theme.dim)(" ± "), fg(theme.text)(bold(path)), fg(theme.addSign)(`  +${s.add}`), fg(theme.delSign)(` −${s.del}`)]) }));
+    const lineOf = (r: Row) => {
+      const tint = r.kind === "add" ? theme.addBg : r.kind === "del" ? theme.delBg : theme.raised;
+      const no = r.kind === "hunk" ? " ".repeat(w) : String(r.kind === "del" ? r.oldNo : r.newNo).padStart(w);
+      const sign = r.kind === "add" ? fg(theme.addSign)("+ ") : r.kind === "del" ? fg(theme.delSign)("− ") : fg(theme.faint)("  ");
+      const code = r.kind === "hunk" ? fg(theme.hunk)(`⋯ line ${r.newNo}${r.text ? "  " + r.text : ""}`) : fg(r.kind === "ctx" ? theme.soft : theme.text)(r.text.replace(/\t/g, "  "));
+      const b = new BoxRenderable(this.r, { backgroundColor: tint, height: 1, flexDirection: "row" });
+      b.add(new TextRenderable(this.r, { bg: tint, content: st([fg(r.kind === "add" ? theme.addSign : r.kind === "del" ? theme.delSign : theme.faint)(" " + no + " "), sign, code]), wrapMode: "none" }));
+      return b;
+    };
+    const lines = rows.filter((r, i) => !(i === 0 && r.kind === "hunk" && r.newNo === 1 && !r.text)).map(lineOf); for (const l of lines) box.add(l);
+    const more = new TextRenderable(this.r, { content: "", fg: theme.faint, bg: theme.raised }); box.add(more);
+    const setOpen = (open: boolean) => { lines.forEach((l, i) => l.visible = open || i < DIFF_FOLD); more.visible = !open && lines.length > DIFF_FOLD;
+      more.content = st([fg(theme.faint)(`   … ${lines.length - DIFF_FOLD} more lines · ctrl+o`)]); };
+    setOpen(this.expanded); this.folds.add(setOpen);
+    return { box, s };
+  }
+  /** An edit a spool made, as an inline diff: path, +adds −dels, numbered and tinted rows. Long diffs fold. */
+  diff(path: string, input: DiffInput, thread = this.active) {
+    const { box } = this.diffBlock(path, input);
+    box.marginTop = this.top(thread); box.paddingTop = 0; box.paddingBottom = 0; box.border = ["left"]; box.borderColor = theme.lineHi;
+    this.feed(thread).add(box); this.mark(thread);
+  }
+
+  // ---------- plan strip ----------
+  /** Kin's plan, pinned above the composer. ctrl+t folds it to one line. Pass null to clear. */
+  plan(items: PlanItem[] | null) { this.planItems = items; this.planBox.visible = !!items?.length; this.paintPlan(); }
+  private planStop?: () => void; private planFrac = 0; private planTo = -1; private planTween?: () => void;
+  private paintPlan() {
+    const p = this.planItems; if (!p?.length) { this.planStop?.(); this.planStop = undefined; return; }
+    const done = p.filter(x => x.state === "done").length, n = p.length, W = 16, target = done / n;
+    if (Math.abs(target - this.planTo) > 1e-6) { const from = this.planFrac; this.planTo = target; this.planTween?.();
+      this.planTween = this.tween(450, k => { this.planFrac = from + (target - from) * k; if (k < 1 || !p.some(x => x.state === "active")) this.paintPlan(); }); }
+    const cells = this.planFrac * W, full = Math.floor(cells), part = EIGHTHS[Math.floor((cells - full) * 8)] ?? "";
+    const head: TextChunk[] = [fg(theme.text)(bold("Plan")), fg(theme.dim)(`  ${done}/${n}  `), fg(theme.ok)("█".repeat(full) + part), fg(theme.line)("█".repeat(Math.max(0, W - full - (part ? 1 : 0)))),
+      fg(theme.faint)(`   ctrl+t ${this.planOpen ? "fold" : "show"}`)];
+    const act = p.find(x => x.state === "active");
+    const rows: TextChunk[] = !this.planOpen ? (act ? [fg(theme.faint)("\n"), fg(theme.warn)(SPIN[this.frame % SPIN.length] + " "), ...this.shimmer(act.text, theme.soft)] : [])
+      : p.flatMap(x => [fg(theme.text)("\n"), ...(x.state === "done" ? [fg(theme.ok)("✓ "), fg(theme.dim)(x.text)] : x.state === "active"
+        ? [fg(theme.warn)(SPIN[this.frame % SPIN.length] + " "), ...this.shimmer(x.text, theme.text)] : [fg(theme.faint)("○ "), fg(theme.soft)(x.text)])]);
+    this.planText.content = st([...head, ...rows]);
+    if (act && !this.planStop) this.planStop = this.anim(() => this.paintPlan()); else if (!act && this.planStop) { this.planStop(); this.planStop = undefined; }
+  }
+  togglePlan() { this.planOpen = !this.planOpen; this.paintPlan(); }
+
+  /** A passing note in the corner (idle work). Fades after a few seconds; never takes focus. */
+  toast(text: string, ms = 4500) {
+    const b = new BoxRenderable(this.r, { backgroundColor: theme.raised, paddingLeft: 2, paddingRight: 2, border: ["left"], borderColor: theme.kin });
+    const tx = new TextRenderable(this.r, { content: text, fg: theme.soft }); b.add(tx); this.toastBox.add(b);
+    // slides in from the right while it fades up; fades back down before it goes
+    const look = (k: number) => { b.marginRight = Math.round(6 * (1 - k)); b.backgroundColor = mix(theme.bg, theme.raised, k); b.borderColor = mix(theme.bg, theme.kin, k); tx.fg = mix(theme.bg, theme.soft, k); };
+    this.tween(240, look);
+    setTimeout(() => this.tween(260, k => look(1 - k), () => { this.toastBox.remove(b); b.destroyRecursively(); }), Math.max(0, ms - 260));
+  }
+
+  // ---------- the gate, as an approval card ----------
+  /** ←/→ to choose, enter to confirm; o / a / d work as shortcuts. Typing is held until you answer.
+   *  Pass a diff and the card shows the exact change you're approving. */
+  ask(what: string, why: string, opts: { diff?: { path: string; patch: DiffInput } } = {}): Promise<Answer> {
+    this.closePalette(false); this.composer.close(); this.composer.blur(); this.composer.locked = true;
+    const card = new BoxRenderable(this.r, { flexDirection: "column", border: true, borderStyle: "rounded", borderColor: theme.warn, backgroundColor: theme.raised,
+      paddingLeft: 2, paddingRight: 2, marginTop: 1, gap: 1, title: " Needs your OK ", titleColor: theme.warn });
+    card.add(new TextRenderable(this.r, { content: why, fg: theme.text, wrapMode: "word" }));
+    card.add(new TextRenderable(this.r, { content: st([fg(theme.faint)("$ "), fg(theme.soft)(what)]), wrapMode: "char" }));
+    if (opts.diff) card.add(this.diffBlock(opts.diff.path, opts.diff.patch).box);
+    const buttons = new TextRenderable(this.r, { content: "" }); card.add(buttons);
+    this.feed(this.active).add(card); this.pendingThread = this.active; this.paintThreads(); this.paintDash();
+    // the card's edge breathes softly while it waits on you, the one thing on screen asking for attention
+    const breathe = this.anim(() => { card.borderColor = mix(theme.warn, theme.lineHi, 0.7 * breath(1800)); });
+    this.pending = { resolve: () => {}, card, buttons, pick: 0, what, breathe }; this.paintButtons(); this.paintStatus();
+    return new Promise(resolve => { this.pending!.resolve = resolve; });
+  }
+  private paintButtons() {
+    const p = this.pending!; const parts: TextChunk[] = [];
+    ANSWERS.forEach((b, i) => { const on = i === p.pick, col = b.a === "deny" ? theme.kin : theme.ok;
+      parts.push(on ? bg(col)(fg(theme.bg)(bold(` ${b.label} `))) : fg(theme.soft)(` ${b.label} `), fg(theme.bg)("  ")); });
+    p.buttons.content = st(parts);
+  }
+  private answer(a: Answer) {
+    const p = this.pending!; this.pending = undefined; this.pendingThread = ""; p.breathe(); this.paintThreads(); this.paintDash();
+    // fold the card to one quiet line, like a settled order card
+    p.card.border = ["left"]; p.card.borderColor = a === "deny" ? theme.kin : theme.ok; p.card.title = undefined as any; p.card.backgroundColor = theme.bg; p.card.gap = 0;
+    for (const ch of p.card.getChildren()) { p.card.remove(ch); ch.destroyRecursively?.(); }
+    const label = a === "deny" ? "Denied" : a === "always" ? "Always allowed" : "Allowed once";
+    const settled = new TextRenderable(this.r, { content: "" }); p.card.add(settled); const col = a === "deny" ? theme.kin : theme.ok;
+    this.tween(360, k => { settled.content = st([fg(mix(theme.text, col, k))((a === "deny" ? "✕ " : "✓ ") + label), fg(mix(theme.bg, theme.dim, k))("  " + p.what)]); p.card.borderColor = mix(theme.warn, col, k); });
+    this.composer.locked = false; setTimeout(() => this.composer.focus(), 0); this.paintStatus(); p.resolve(a);
+  }
+
+  // ---------- a hidden field for API keys ----------
+  /** Asks for a secret in its own overlay. Typed or pasted text shows as dots, is held only in this closure,
+   *  and resolves once; esc resolves undefined. It never touches the composer, history, sessions or journal. */
+  secret(title: string, why: string): Promise<string | undefined> {
+    this.closePalette(false); this.composer.close(); this.composer.blur(); this.composer.locked = true;
+    const box = new BoxRenderable(this.r, { position: "absolute", top: 3, left: "20%", width: "60%", zIndex: 110, flexDirection: "column", gap: 1,
+      border: true, borderStyle: "rounded", borderColor: theme.lineHi, backgroundColor: theme.raised, paddingLeft: 2, paddingRight: 2, title: ` ${title} `, titleColor: theme.text });
+    box.add(new TextRenderable(this.r, { content: why, fg: theme.soft, wrapMode: "word" }));
+    const dots = new TextRenderable(this.r, { content: "" }); box.add(dots);
+    box.add(new TextRenderable(this.r, { content: t`${fg(theme.faint)("paste or type · enter save · esc cancel")}` }));
+    this.r.root.add(box);
+    return new Promise(resolve => { this.secretP = { box, dots, buf: "", resolve }; this.paintSecret(); this.paintStatus(); });
+  }
+  private paintSecret() { const p = this.secretP!; const n = [...p.buf].length;
+    p.dots.content = st([fg(theme.kin)("› "), fg(theme.text)("•".repeat(Math.min(n, 48))), fg(theme.faint)(n > 48 ? ` +${n - 48}` : ""), fg(theme.kin)(n ? "" : "▍"), fg(theme.faint)(n ? `   ${n} characters` : "")]); }
+  private endSecret(v?: string) {
+    const p = this.secretP!; this.secretP = undefined; p.buf = ""; this.r.root.remove(p.box); p.box.destroyRecursively();
+    this.composer.locked = false; setTimeout(() => this.composer.focus(), 0); this.paintStatus(); p.resolve(v);
+  }
+  /** A picker over any list (providers, accounts, models). */
+  choose(placeholder: string, items: Command[]) { this.openPicker(placeholder, "", q => rank(q, items, c => c.name, c => c.hint)); }
+
+  // ---------- picker: the palette, history search, and models share one overlay ----------
+  setCommands(c: Command[]) { this.commands = c; }
+  setSlash(s: Slash[]) { this.slash = s; }
+  setModels(list: string[], current?: string) { this.models = list; if (current) this.setStatus({ model: current }); }
+  private paletteItems(q: string): Command[] {
+    const threads: Command[] = this.threads.filter(x => x !== this.active).map(x => ({ name: `Go to ${x}`, hint: this.unread.has(x) ? "thread · new replies" : "thread", run: () => this.thread(x) }));
+    const models: Command[] = this.models.map(m => ({ name: `Model: ${m}`, hint: m === this.st.model ? "current ✓" : "switch model · keeps your draft", run: () => this.useModel(m) }));
+    const name = q.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const fresh: Command[] = name && !this.feeds.has(name) && !q.toLowerCase().startsWith("model") ? [{ name: `New thread: ${name}`, hint: "start a separate conversation", run: () => this.thread(name) }] : [];
+    return rank(q, [...threads, ...this.commands, ...models], c => c.name, c => c.hint).concat(fresh);
+  }
+  useModel(m: string) { this.setStatus({ model: m }); this.h.onModel?.(m); this.toast(`Now talking through ${m}`); }
+  palette(q = "") { this.openPicker("Search commands, threads and models", q, x => this.paletteItems(x)); }
+  /** ctrl+r: every saved session in this workspace, fuzzy-searchable by title; enter brings it back as a thread. */
+  resume() {
+    const rows = this.h.sessions?.() ?? [];
+    if (!rows.length) return this.toast("No saved sessions here yet", 1600);
+    this.openPicker("Resume a session", "", q => rank(q, rows, r => r.title).slice(0, 60).map(r => ({ name: r.title, hint: `${r.age.padStart(8)} · ${r.turns} turn${r.turns === 1 ? "" : "s"}`, run: () => this.h.onResume?.(r.id) })));
+  }
+  historySearch() {
+    const past = this.composer.past.reverse();
+    this.openPicker("Search what you've sent", "", q => rank(q, past, s => s).slice(0, 50).map(s => ({ name: s.split("\n")[0].slice(0, 70) + (s.includes("\n") ? " ⏎" : ""), hint: "", run: () => this.composer.recall(s) })));
+  }
+  private openPicker(placeholder: string, q: string, source: (q: string) => Command[]) {
+    if (this.pick || this.pending) return; this.composer.close();
+    const box = new BoxRenderable(this.r, { position: "absolute", top: 2, left: "20%", width: "60%", zIndex: 100, flexDirection: "column",
+      border: true, borderStyle: "rounded", borderColor: theme.lineHi, backgroundColor: theme.raised, paddingLeft: 1, paddingRight: 1 });
+    const bar = new BoxRenderable(this.r, { flexDirection: "row", height: 1, marginBottom: 1 });
+    bar.add(new TextRenderable(this.r, { content: "⌕ ", fg: theme.kin, flexShrink: 0 }));
+    const filter = new InputRenderable(this.r, { flexGrow: 1, placeholder, value: q, textColor: theme.text, backgroundColor: theme.raised, focusedBackgroundColor: theme.raised, cursorColor: theme.kin, placeholderColor: theme.dim } as any);
+    bar.add(filter);
+    const list = new BoxRenderable(this.r, { flexDirection: "column", height: 10 });
+    const hint = new TextRenderable(this.r, { content: t`${fg(theme.faint)("↑↓ move · enter run · esc close")}`, marginTop: 1 });
+    box.add(bar); box.add(list); box.add(hint); this.r.root.add(box);
+    this.tween(140, k => { box.borderColor = mix(theme.bg, theme.lineHi, k); box.backgroundColor = mix(theme.bg, theme.raised, k); });
+    this.pick = { box, filter, list, shown: [], at: 0, q, source }; this.filterPicker(q);
+    filter.on(InputRenderableEvents.INPUT, () => this.filterPicker(filter.value));
+    filter.on(InputRenderableEvents.ENTER, () => this.runPicker());
+    this.composer.blur(); setTimeout(() => filter.focus(), 0); this.paintStatus();
+  }
+  private filterPicker(q: string) { const p = this.pick!; p.q = q; p.shown = p.source(q); p.at = 0; this.paintPicker(); }
+  private paintPicker() {
+    const p = this.pick!; for (const c of p.list.getChildren()) { p.list.remove(c); c.destroyRecursively?.(); }
+    const H = 10, top = Math.max(0, Math.min(p.at - H + 1, p.shown.length - H));
+    if (!p.shown.length) p.list.add(new TextRenderable(this.r, { content: t`${fg(theme.faint)("  nothing matches")}` }));
+    const W = Math.max(30, Math.floor(this.r.width * 0.6) - 4), nw = Math.max(...p.shown.slice(top, top + H).map(c => c.name.length), 0) + 3;
+    p.shown.slice(top, top + H).forEach((c, i) => {
+      const on = top + i === p.at, b = on ? theme.bubble : theme.raised, hit = marks(p.q, c.name);
+      const name = [...c.name.padEnd(nw)].map((ch, j) => fg(hit.has(j) ? theme.kinSoft : on ? theme.text : theme.soft)(on ? bold(ch) : ch));
+      const hint = (c.hint ?? "").padEnd(Math.max(0, W - nw - 2)).slice(0, Math.max(0, W - nw - 2));
+      p.list.add(new TextRenderable(this.r, { bg: b, content: st([fg(on ? theme.kin : theme.raised)("▍ "), ...name, fg(on ? theme.dim : theme.faint)(hint)]) }));
+    });
+  }
+  private async runPicker() { const p = this.pick!, c = p.shown[p.at]; this.closePalette(); await c?.run(); }
+  closePalette(refocus = true) { if (!this.pick) return; this.r.root.remove(this.pick.box); this.pick.box.destroyRecursively(); this.pick = undefined; if (refocus) setTimeout(() => this.composer.focus(), 0); this.paintStatus(); }
+  get paletteOpen() { return !!this.pick; }
+  toggleSidebar() { this.side.visible = !this.side.visible; }
+  /** ctrl+o: unfold every tool row and long diff (a transcript view), or fold them back. */
+  toggleDetail() { this.expanded = !this.expanded; for (const f of this.folds) f(this.expanded); this.toast(this.expanded ? "Showing all tool output" : "Tool output folded", 1500); }
+
+  // ---------- dashboard: every thread on one screen (after Grok Build's Agent Dashboard) ----------
+  // Rows sort by state: needs you, working, done (unread), idle. Selecting a row peeks at her last reply;
+  // type to reply to that thread (a busy one queues it). On "+ New thread", typing dispatches a fresh thread
+  // that runs in the background while you keep going. enter on an empty box opens the row; esc closes.
+  openDash() {
+    if (this.dash) return this.closeDash(); if (this.pending) return; this.closePalette(false); this.composer.close(); this.composer.blur();
+    const box = new BoxRenderable(this.r, { position: "absolute", top: 0, left: 0, width: "100%", height: "100%", zIndex: 80, flexDirection: "column", backgroundColor: theme.bg, paddingLeft: 3, paddingRight: 3, paddingTop: 1 });
+    const head = new TextRenderable(this.r, { content: "", height: 1 });
+    const list = new TextRenderable(this.r, { content: "", flexGrow: 1, marginTop: 1 });
+    const peek = new TextRenderable(this.r, { content: "", wrapMode: "word", border: ["left"], borderColor: theme.kin, backgroundColor: theme.panel, paddingLeft: 2, paddingRight: 2, marginBottom: 1 } as any);
+    const inBox = new BoxRenderable(this.r, { flexDirection: "row", height: 3, border: ["left"], borderColor: theme.kin, backgroundColor: theme.panel, paddingLeft: 1, paddingTop: 1, flexShrink: 0 });
+    inBox.add(new TextRenderable(this.r, { content: "❯ ", fg: theme.kin, flexShrink: 0 }));
+    const input = new InputRenderable(this.r, { flexGrow: 1, placeholder: "", textColor: theme.text, backgroundColor: theme.panel, focusedBackgroundColor: theme.panel, cursorColor: theme.kin, placeholderColor: theme.faint } as any);
+    inBox.add(input);
+    const foot = new TextRenderable(this.r, { content: "", height: 1, marginTop: 1 });
+    for (const x of [head, list, peek, inBox, foot]) box.add(x as any); this.r.root.add(box);
+    this.dash = { box, list, peek, input, head, at: 0, rows: [] }; this.paintDash();
+    const firstBusy = this.dash.rows.findIndex((n, i) => i > 0 && this.stateOf(n) !== "idle"); this.dash.at = firstBusy > 0 ? firstBusy : this.dash.rows.length > 1 ? 1 : 0;
+    input.on(InputRenderableEvents.ENTER, () => this.dashEnter()); this.paintDash();
+    this.tween(160, k => { box.backgroundColor = mix(this.r.width ? theme.bg : theme.bg, theme.bg, k); head.fg = mix(theme.bg, theme.text, k); });
+    foot.content = st(["↑↓ select", "enter open or send", "esc close", "ctrl+\\ back"].flatMap((x, i) => { const [k, ...r] = x.split(" "); return [fg(theme.faint)(i ? "   " : ""), fg(theme.soft)(k), fg(theme.faint)(" " + r.join(" "))]; }));
+    setTimeout(() => input.focus(), 0); this.paintStatus();
+  }
+  closeDash() { const d = this.dash; if (!d) return; this.dash = undefined; this.r.root.remove(d.box); d.box.destroyRecursively(); setTimeout(() => this.composer.focus(), 0); this.paintStatus(); }
+  get dashOpen() { return !!this.dash; }
+  private dashKey(k: any, eat: () => void) {
+    const d = this.dash!;
+    if (k.name === "escape" || (k.ctrl && (k.name === "\\" || k.sequence === "\x1c"))) { eat(); if (d.input.value) { d.input.value = ""; this.paintDash(); } else this.closeDash(); return; }
+    if ((k.name === "up" || k.name === "down") && !d.input.value) { eat(); d.at = (d.at + (k.name === "up" ? d.rows.length - 1 : 1)) % d.rows.length; this.paintDash(); return; }
+  }
+  private dashEnter() {
+    const d = this.dash!, row = d.rows[d.at], text = d.input.value.trim();
+    if (!text) { if (row === "+") { this.closeDash(); return; } this.closeDash(); this.thread(row); return; }
+    d.input.value = "";
+    if (row === "+") { // dispatch: a fresh thread named from the ask, running in the background
+      let name = text.toLowerCase().replace(/@\S+/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").split("-").slice(0, 3).join("-") || "thread";
+      for (let i = 2; this.feeds.has(name); i++) name = name.replace(/-\d+$/, "") + "-" + i;
+      this.ensure(name); this.titles.set(name, text.length > 48 ? text.slice(0, 47) + "…" : text); this.send(text, name);
+      d.at = Math.max(1, d.rows.indexOf(name)); this.toast(`Dispatched to ${name}`, 1400);
+    } else { this.send(text, row); this.toast(this.busyT.has(row) ? `Queued for ${row}` : `Sent to ${row}`, 1200); }
+    this.paintDash();
+  }
+  private paintDash() {
+    const d = this.dash; if (!d) return;
+    const order: ThreadState[] = ["needs", "working", "done", "idle"];
+    const names = [...this.feeds.keys()].sort((a, b) => order.indexOf(this.stateOf(a)) - order.indexOf(this.stateOf(b)) || (this.updated.get(b) ?? 0) - (this.updated.get(a) ?? 0));
+    const sel = d.rows[d.at]; d.rows = ["+", ...names]; if (sel) d.at = Math.max(0, d.rows.indexOf(sel));
+    const count = (s: ThreadState) => names.filter(n => this.stateOf(n) === s).length;
+    const chip = (g: string, c: any, n: number, l: string) => n ? [fg(c)(g + " "), fg(theme.soft)(`${n} ${l}`), fg(theme.faint)("   ")] : [];
+    d.head.content = st([fg(theme.kin)("◆ "), fg(theme.text)(bold("threads")), fg(theme.faint)(`   ${process.cwd().replace(process.env.HOME ?? "~", "~")}`.slice(0, 50)), fg(theme.bg)("        "),
+      ...chip("◆", theme.warn, count("needs"), "need you"), ...chip(SPIN[this.frame % SPIN.length], theme.warn, count("working"), "working"), ...chip("✓", theme.ok, count("done"), "done"), ...chip("○", theme.faint, count("idle"), "idle")]);
+    const W = Math.max(40, this.r.width - 8), now = Date.now();
+    const age = (n: string) => { const u = this.updated.get(n); if (!u) return ""; const m = (now - u) / 60000; return m < 1 ? "now" : m < 60 ? `${Math.floor(m)}m` : `${Math.floor(m / 60)}h`; };
+    const lines: TextChunk[] = [];
+    d.rows.forEach((n, i) => {
+      const on = i === d.at; if (i) lines.push(fg(theme.bg)("\n")); else { /* the new-thread row */ }
+      if (n === "+") { lines.push(fg(on ? theme.kin : theme.faint)(on ? "▌" : " "), fg(on ? theme.kinSoft : theme.dim)(on ? bold("+ New thread") : "+ New thread"), fg(theme.faint)("   type below to dispatch one that works in the background")); lines.push(fg(theme.bg)("\n")); return; }
+      const s = this.stateOf(n), glyph = s === "needs" ? fg(theme.warn)("◆") : s === "working" ? fg(theme.warn)(SPIN[this.frame % SPIN.length]) : s === "done" ? fg(theme.ok)("✓") : fg(theme.faint)("○");
+      const title = this.titles.get(n) ?? "", what = s === "needs" ? "waiting on your OK" : s === "working" ? (this.labels.get(n) ?? "working") + ((this.queues.get(n)?.length ?? 0) ? ` · ${this.queues.get(n)!.length} queued` : "") : (this.lastReply.get(n) ?? "").replace(/\s+/g, " ");
+      const left = `${n}${title ? " · " + title : ""}`, lw = Math.min(46, Math.floor(W * 0.45)), rw = W - lw - 12;
+      lines.push(fg(on ? theme.kin : theme.bg)(on ? "▌" : " "), glyph, fg(on ? theme.text : theme.soft)(" " + (left.length > lw ? left.slice(0, lw - 1) + "…" : left).padEnd(lw + 1)),
+        fg(s === "working" || s === "needs" ? theme.warn : theme.dim)((what.length > rw ? what.slice(0, rw - 1) + "…" : what).padEnd(rw)), fg(theme.faint)(age(n).padStart(6)));
+    });
+    d.list.content = st(lines);
+    const row = d.rows[d.at];
+    if (row === "+" || !row) { d.peek.visible = false; d.input.placeholder = "Dispatch a new thread…"; }
+    else { const last = (this.lastReply.get(row) ?? "").trim(), s = this.stateOf(row);
+      d.peek.visible = true; d.input.placeholder = this.busyT.has(row) ? `Queue a message for ${row}…` : `Reply to ${row}…   (enter on empty opens it)`;
+      const body = last ? (last.length > 280 ? last.slice(0, 279) + "…" : last) : s === "working" ? "She's on it…" : "Nothing yet.";
+      d.peek.content = st([fg(theme.faint)(`${row}  ·  ${s === "needs" ? "needs your OK" : s === "working" ? this.labels.get(row) ?? "working" : "last reply"}  ·  ${age(row) || "—"}\n`), fg(theme.soft)(body)]); }
+  }
+
+  // ---------- input ----------
+  private submit(text: string) {
+    if (!text.trim() || this.pending) return;
+    this.composer.pulse((k, on) => this.tween(300, x => on(x)));
+    this.send(text, this.active);
+  }
+  /** Send to any thread: runs now if that thread is free, otherwise queues behind its current turn. Threads run side by side. */
+  send(text: string, thread = this.active) {
+    if (!text.trim()) return; this.ensure(thread);
+    if (this.busyT.has(thread)) { let q = this.queues.get(thread); if (!q) this.queues.set(thread, q = []); q.push(text); this.paintQueue(); this.paintStatus(); return; }
+    void this.run(text, thread);
+  }
+  private async run(text: string, thread: string) {
+    this.busyT.add(thread); this.paintStatus(); this.paintMark(); this.paintThreads(); this.paintDash();
+    try { await this.h.onSubmit(text, thread, mentionsIn(text)); }
+    finally { if (this.dead) return; this.busyT.delete(thread); this.labels.delete(thread); if (thread === this.active) { this.busyLabel = ""; this.composer.busy = false; }
+      this.paintMark(); this.paintThreads(); this.paintDash();
+      const next = this.queues.get(thread)?.shift(); this.paintQueue(); this.paintStatus(); if (next !== undefined) void this.run(next, thread); }
+  }
+  private paintQueue() {
+    this.queueLine.visible = this.queue.length > 0;
+    const first = this.queue[0]?.split("\n")[0] ?? "";
+    this.queueLine.content = st([fg(theme.warn)("↳ queued "), fg(theme.soft)(first.length > 60 ? first.slice(0, 59) + "…" : first),
+      fg(theme.faint)(this.queue.length > 1 ? `  +${this.queue.length - 1} more` : ""), fg(theme.faint)("   sends when she's done")]);
+  }
+  get queued() { return [...this.queue]; }
+  /** esc while she's talking: stop the stream now, keep what she said. */
+  interrupt() {
+    if (!this.inflight && !this.live) return false;
+    this.h.onInterrupt?.(this.active); this.live?.stop(); this.toast("Stopped", 1200); return true;
+  }
+  private key(k: any) {
+    const eat = () => k.preventDefault?.();
+    if (this.secretP) { eat(); const p = this.secretP;
+      if (k.name === "escape") return this.endSecret(undefined);
+      if (k.name === "return" || k.name === "enter") { const v = p.buf; return this.endSecret(v.trim() ? v : undefined); }
+      if (k.name === "backspace") { p.buf = [...p.buf].slice(0, -1).join(""); return this.paintSecret(); }
+      if (k.ctrl && k.name === "u") { p.buf = ""; return this.paintSecret(); }
+      const ch = k.sequence ?? ""; if (!k.ctrl && !k.meta && ch && !/[\x00-\x1f\x7f]/.test(ch)) { p.buf += ch; this.paintSecret(); } return; }
+    if (this.pending) {
+      const p = this.pending; eat();
+      if (k.name === "left") { p.pick = (p.pick + 2) % 3; this.paintButtons(); return; }
+      if (k.name === "right" || k.name === "tab") { p.pick = (p.pick + 1) % 3; this.paintButtons(); return; }
+      if (k.name === "return" || k.name === "enter") return this.answer(ANSWERS[p.pick].a);
+      if (k.ctrl && k.name === "o") return this.toggleDetail();
+      const a = ({ o: "once", y: "once", a: "always", d: "deny", n: "deny", escape: "deny" } as Record<string, Answer>)[k.name]; if (a) this.answer(a); return;
+    }
+    if (this.dash) return this.dashKey(k, eat);
+    if (this.pick) {
+      const p = this.pick;
+      if (k.name === "escape") { eat(); this.closePalette(); }
+      else if (k.name === "up" || (k.ctrl && k.name === "p")) { eat(); p.at = (p.at + p.shown.length - 1) % Math.max(1, p.shown.length); this.paintPicker(); }
+      else if (k.name === "down" || (k.ctrl && k.name === "n")) { eat(); p.at = (p.at + 1) % Math.max(1, p.shown.length); this.paintPicker(); }
+      return;
+    }
+    if (this.composer.menuOpen && this.composer.key(k)) return eat();
+    if (k.ctrl && k.name === "p") { eat(); return this.palette(); }
+    if (k.ctrl && k.name === "r") { eat(); return this.resume(); }
+    if (k.ctrl && (k.name === "\\" || k.sequence === "\x1c")) { eat(); return this.openDash(); }
+    if (k.ctrl && k.name === "b") { eat(); return this.toggleSidebar(); }
+    if (k.ctrl && k.name === "o") { eat(); return this.toggleDetail(); }
+    if (k.ctrl && k.name === "t") { eat(); return this.togglePlan(); }
+    if (k.name === "pageup" || k.name === "pagedown") { eat(); const f = this.feed(this.active); f.scrollBy((k.name === "pageup" ? -1 : 1) * Math.max(3, f.height - 3)); return; }
+    if (k.name === "escape" && this.live && this.interrupt()) return eat();
+    if (this.composer.key(k)) return eat();
+  }
+
+  // ---------- chrome ----------
+  busy(label?: string, thread = this.active) {
+    if (label) this.labels.set(thread, label); else this.labels.delete(thread);
+    if (thread !== this.active) { this.paintMark(); this.paintThreads(); this.paintDash(); return; }
+    this.busyLabel = label ?? ""; this.composer.busy = !!label; this.paintMark();
+    if (label && !this.busyAnim) this.busyAnim = this.anim(() => { this.spin = Math.floor(Date.now() / 140) % 6; this.paintStatus(); });
+    if (!label && this.busyAnim) { this.busyAnim(); this.busyAnim = undefined; }
+    this.paintStatus();
+  }
+  setStatus(s: Partial<Status>) {
+    this.st = { ...this.st, ...s }; const working = this.st.idle !== "awake"; this.paintMark();
+    if (working && !this.logoAnim) this.logoAnim = this.anim(() => this.paintLogo(1 - 0.75 * breath(2600)));
+    if (!working && this.logoAnim) { this.logoAnim(); this.logoAnim = undefined; this.paintLogo(1); }
+    this.paintStatus();
+  }
+  setSpools(rows: SpoolRow[]) {
+    const col = { idle: theme.dim, warm: theme.warn, busy: theme.ok, off: theme.faint }, dot = { idle: "○", warm: "◐", busy: "●", off: "·" };
+    this.spoolList.content = rows.length
+      ? st(rows.flatMap((s, i) => [...(i ? [fg(theme.text)("\n")] : []), fg(col[s.state])(dot[s.state] + " "), fg(s.state === "off" ? theme.faint : theme.soft)(s.id)]))
+      : t`${fg(theme.faint)("none yet")}`;
+  }
+  private hints(): string {
+    if (this.dash) return "esc close";
+    if (this.secretP) return "enter save · esc cancel";
+    if (this.pending) return "←/→ choose · enter confirm · o a d";
+    if (this.pick) return "↑↓ move · enter run · esc close";
+    if (this.composer.menuOpen) return "↑↓ pick · tab complete · enter run · esc close";
+    if (this.busyLabel || this.inflight) return "esc stop · enter queues";
+    if (this.composer.lines > 1) return `${this.composer.lines} lines · enter send · ctrl+j new line`;
+    return "/ commands · @ files · ctrl+p palette";
+  }
+  private paintStatus() {
+    if (!this.footL) return;
+    const s = this.st, live: TextChunk[] = this.busyLabel ? [...this.mini(), ...this.shimmer(this.busyLabel)]
+      : [fg(s.idle === "awake" ? theme.ok : theme.dim)(`● ${s.idle}`)];
+    this.footL.content = st([...live, fg(theme.faint)(`   ${s.memory} memories · ${s.grants} grants`), ...(this.queue.length ? [fg(theme.warn)(`   ${this.queue.length} queued`)] : [])]);
+    const keys = this.hints().split(" · ");
+    this.footR.content = st(keys.flatMap((x, i) => { const [k, ...rest] = x.split(" "); return [...(i ? [fg(theme.faint)("  ")] : []), fg(theme.soft)(k), fg(theme.faint)(rest.length ? " " + rest.join(" ") : "")]; }));
+    this.modelPill.content = t`${fg(theme.faint)("◇ ")}${fg(theme.soft)(s.model)}`;
+  }
+  get waitingOnYou() { return !!this.pending; }
+  private dead = false;
+  stop() { this.dead = true; for (const s of this.homeStops) s(); this.homeStops = []; if (this.clock) clearInterval(this.clock); this.clock = undefined; this.anims.clear(); }
+}

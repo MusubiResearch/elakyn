@@ -1,0 +1,26 @@
+# dependencies and builds
+node_modules/
+target/
+dist/
+*.tsbuildinfo
+# secrets: never commit these
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+credentials*.json
+.npmrc
+.netrc
+# Elakyn's own state (keys, grants, journal) lives in ~/.elakyn, never in a repo
+.elakyn/
+# local noise
+*.log
+.DS_Store
+.idea/
+.vscode/
+coverage/

@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/elakyn-core"]
+resolver = "2"

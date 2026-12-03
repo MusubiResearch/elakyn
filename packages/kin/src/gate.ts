@@ -1,0 +1,46 @@
+// The broker's "ask" made real: she pauses, asks you, and remembers what you allowed.
+import type { CoreBridge, Effect } from "./core.ts";
+import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+import { grantKey } from "./safety.ts";
+export type Answer = "once" | "always" | "deny";
+export interface Asker { ask(effect: Effect, why: string): Promise<Answer> }
+
+// What an "always" remembers. undefined = this effect can only ever be allowed once:
+// spending, any command with shell syntax (; && | $( ) …), dangerous commands (rm, curl, sudo, bash -c, git push…),
+// and flags that write or run things (git -c, --output, find -exec, rg --pre…). That closes the "allowed by name" bypasses.
+const scope = (e: Effect): string | undefined => {
+  if (e.t === "read" || e.t === "write") return `${e.t}:${e.path}`;
+  if (e.t === "exec") { const k = grantKey(e.cmd); return k ? `exec:${k}` : undefined; }
+  if (e.t === "network") { try { return `network:${new URL(e.url).host}`; } catch { return undefined; } }
+  return e.t === "send" ? `send:${e.to}` : undefined;
+};
+
+export class Gate {
+  private core: CoreBridge; private asker: Asker; private grants = new Set<string>();
+  private file?: string; private project: string; private all = new Set<string>();
+  /** file keeps "always" grants across restarts; project scopes them, so a grant in one repo never applies in another. */
+  constructor(core: CoreBridge, asker: Asker, file?: string, opts: { project?: string } = {}) {
+    this.core = core; this.asker = asker; this.file = file; this.project = opts.project ?? "";
+    if (file && existsSync(file)) for (const k of JSON.parse(readFileSync(file, "utf8")) as string[]) {
+      this.all.add(k); const i = k.indexOf("::"); if (i >= 0 && k.slice(0, i) === this.project) this.grants.add(k.slice(i + 2)); }
+  }
+  private persist() {
+    if (!this.file) return; for (const k of [...this.all]) if (k.startsWith(this.project + "::")) this.all.delete(k);
+    for (const g of this.grants) this.all.add(`${this.project}::${g}`);
+    writeFileSync(this.file + ".tmp", JSON.stringify([...this.all]), { mode: 0o600 }); renameSync(this.file + ".tmp", this.file);
+  }
+  /** Resolves true if the effect may run. Every decision is journaled. */
+  async check(e: Effect, opts: { quiet?: boolean } = {}): Promise<boolean> {
+    const d = this.core.decide(e), key = scope(e);
+    if (d.d === "allow") { this.core.journal("gate.allow", { e }); return true; }
+    if (d.d === "deny") { this.core.journal("gate.deny", { e, why: d.why }); return false; }
+    if (key && this.grants.has(key)) { this.core.journal("gate.granted", { e, key }); return true; }
+    if (opts.quiet) { this.core.journal("gate.skipped", { e, why: "idle work never interrupts you" }); return false; }
+    const a = await this.asker.ask(e, d.why);
+    this.core.journal("gate.asked", { e, why: d.why, answer: a });
+    if (a === "always") { if (key) { this.grants.add(key); this.persist(); } else this.core.journal("gate.once-only", { e, why: "this can't be remembered safely, so it was allowed once" }); }
+    return a !== "deny";
+  }
+  revoke(key?: string) { key ? this.grants.delete(key) : this.grants.clear(); this.persist(); this.core.journal("gate.revoke", { key: key ?? "all" }); }
+  list() { return [...this.grants]; }
+}
