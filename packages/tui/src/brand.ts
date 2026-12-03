@@ -48,7 +48,7 @@ export function sheen(diag: number, secs: number): number {
   return Math.min(1, pulse + (d < BAND ? PEAK * 0.5 * (1 + Math.cos(Math.PI * d / BAND)) : 0));
 }
 
-export const TAGLINE = "by Vektra Research";
+export const TAGLINE = "by Musubi Research";
 export const TIPS = [
   "tip  ctrl+p finds everything: commands, threads, models, themes",
   "tip  / for commands, @ to attach a file, esc stops her mid-reply",

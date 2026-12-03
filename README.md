@@ -6,10 +6,10 @@
   <a href="docs/architecture.md"><img src="https://img.shields.io/badge/Docs-architecture%20%C2%B7%20config%20%C2%B7%20security-D8432F?style=for-the-badge" alt="Docs"></a>
   <a href="https://github.com/VektraResearch/elakyn/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/VektraResearch/elakyn/ci.yml?style=for-the-badge&label=CI" alt="CI"></a>
   <a href="https://github.com/VektraResearch/elakyn/releases"><img src="https://img.shields.io/badge/Release-v0.8.0%20preview-ECE9E3?style=for-the-badge" alt="Release"></a>
-  <a href="https://research.vektraindustries.com"><img src="https://img.shields.io/badge/Built%20by-Vektra%20Research-10132B?style=for-the-badge" alt="Built by Vektra Research"></a>
+  <a href="https://research.vektraindustries.com"><img src="https://img.shields.io/badge/Built%20by-Musubi%20Research-10132B?style=for-the-badge" alt="Built by Musubi Research"></a>
 </p>
 
-**The harness that runs your harnesses, built by [Vektra Research](https://research.vektraindustries.com).** Elakyn (EL-uh-kin) gives you one calm terminal with one companion in it: **Kin**. Kin runs the coding agents you already use, such as OpenCode, Hermes and OpenClaw, as *spools*. She fences each one in an OS sandbox, asks you before anything risky, and keeps one memory across all of them. She learns how you work, proposes changes to herself, and waits for your OK.
+**The harness that runs your harnesses, built by [Musubi Research](https://research.vektraindustries.com).** Elakyn (EL-uh-kin) gives you one calm terminal with one companion in it: **Kin**. Kin runs the coding agents you already use, such as OpenCode, Hermes and OpenClaw, as *spools*. She fences each one in an OS sandbox, asks you before anything risky, and keeps one memory across all of them. She learns how you work, proposes changes to herself, and waits for your OK.
 
 Use any model you want: 300+ providers from [models.dev](https://models.dev), your own endpoint, or a local runtime like Ollama. Switch with `/models`, with no lock-in.
 
@@ -90,10 +90,14 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Coding agents working on this repo shoul
 
 Elakyn runs other agents on your machine, so safety is the product. To report a problem privately, see [SECURITY.md](SECURITY.md).
 
+## About the name
+
+Musubi (結び) means a knot. In Shinto, musubi is the force that brings things into being and binds them together. Elakyn ties many agents into one pattern that stays yours, so it fits. Musubi Research is the open research lab of Vektra Industries.
+
 ## Credits
 
 Built from scratch. We studied the public code and docs of OpenCode, Hermes Agent, OpenClaw, pi, Goose, Codex CLI and Grok Build (all MIT or Apache-2.0) for ideas, and copied no code. Thank you to all of them.
 
 ---
 
-By **[Vektra Research](https://github.com/VektraResearch)**. Humans stay in command.
+By **[Musubi Research](https://github.com/VektraResearch)**. Humans stay in command.

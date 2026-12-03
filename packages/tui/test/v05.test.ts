@@ -15,11 +15,11 @@ test("home stitches the wordmark in, shows her brief, and your first message ope
   app.home({ version: "0.5", brief: ["While you were away", "Tidied 3 memories"] });
   await tick(120); await t.flush(); const early = t.captureCharFrame();
   await tick(1700); await t.flush(); let f = t.captureCharFrame();
-  expect(f).toContain("Elakyn"); expect(f).toContain("███████"); expect(f).toContain("by Vektra Research"); expect(f).toContain("Tidied 3 memories"); expect(f).toContain("ctrl+p");
+  expect(f).toContain("Elakyn"); expect(f).toContain("███████"); expect(f).toContain("by Musubi Research"); expect(f).toContain("Tidied 3 memories"); expect(f).toContain("ctrl+p");
   expect(early).not.toContain("v0.5"); // still writing itself in
   expect(app.onHome).toBe(true);
   await t.mockInput.typeText("hello"); t.mockInput.pressEnter(); await tick(); app.say("you", "hello"); await tick(300); await t.flush();
-  f = t.captureCharFrame(); expect(app.onHome).toBe(false); expect(f).not.toContain("by Vektra Research"); expect(f).toContain("hello");
+  f = t.captureCharFrame(); expect(app.onHome).toBe(false); expect(f).not.toContain("by Musubi Research"); expect(f).toContain("hello");
   app.stop(); await t.dispose();
 });
 

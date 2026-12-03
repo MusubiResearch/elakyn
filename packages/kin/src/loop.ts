@@ -7,7 +7,7 @@ import type { Route } from "./auth/accounts.ts";
 export interface Msg { role: "system" | "user" | "assistant"; content: string }
 export interface Loop { turn(history: Msg[]): Promise<string> }
 
-export const KIN_SYSTEM = "You are Kin, the voice of Elakyn, by Vektra Research. Calm, warm, direct. You run a rack of harnesses for the user and remember what matters.";
+export const KIN_SYSTEM = "You are Kin, the voice of Elakyn, by Musubi Research. Calm, warm, direct. You run a rack of harnesses for the user and remember what matters.";
 
 // Models are named provider/model and routed through /connect accounts (setRouter). Without a router, or for a bare
 // name, it falls back to ELAKYN_BASE_URL / ELAKYN_MODEL / ELAKYN_API_KEY. The key only ever goes to its own provider's
