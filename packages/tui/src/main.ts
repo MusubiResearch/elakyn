@@ -9,7 +9,7 @@ import { realpathSync } from "node:fs";
 
 // ---- sessions from the shell (no TUI): list, search, delete, export ----
 const argv = process.argv.slice(2);
-if (argv[0] === "--version" || argv[0] === "-v") { console.log("elakyn 0.7.0"); process.exit(0); }
+if (argv[0] === "--version" || argv[0] === "-v") { console.log("elakyn 0.8.0"); process.exit(0); }
 if (argv[0] === "--help" || argv[0] === "-h" || argv[0] === "help") { console.log(`elakyn: the harness that runs your harnesses
 
   elakyn                      open Kin in this folder
@@ -78,7 +78,7 @@ const wantContinue = flag("-c", "--continue") >= 0, ri = flag("-r", "--resume"),
 const resumeArg = ri >= 0 && argv[ri + 1] && !argv[ri + 1].startsWith("-") ? argv[ri + 1] : ri >= 0 ? "" : undefined;
 
 // theme: ELAKYN_THEME wins, then the one saved with /theme, then ink
-const prefsPath = join(defaultHome(), "tui.json"); let prefs: { theme?: string; sandbox?: string } = {};
+const prefsPath = join(defaultHome(), "tui.json"); let prefs: { theme?: string; sandbox?: string; pins?: Record<string, string[]> } = {};
 try { prefs = JSON.parse(readFileSync(prefsPath, "utf8")); } catch {}
 if (!process.env.ELAKYN_THEME && prefs.theme) applyTheme(prefs.theme);
 const saveTheme = (n: string) => { try { mkdirSync(defaultHome(), { recursive: true }); prefs = { ...prefs, theme: n }; writeFileSync(prefsPath, JSON.stringify(prefs, null, 2)); } catch {} };
@@ -148,6 +148,7 @@ app = new App(r, {
   onInterrupt: th => stoppers.get(th)?.abort(),
   sessions: () => sessions.list().map(s => ({ id: s.id, title: s.title, age: ago(s.updated), turns: s.turns, thread: s.thread })),
   onResume: id => bringBack(id),
+  onPin: () => { try { mkdirSync(defaultHome(), { recursive: true }); prefs = { ...prefs, pins: { ...(prefs.pins ?? {}), [process.cwd()]: app.pinned } }; writeFileSync(prefsPath, JSON.stringify(prefs, null, 2), { mode: 0o600 }); } catch {} },
   onModel: m => { loop.setModel(m); try { if (m.includes("/")) accounts.setDefault(m); } catch (e: any) { app.say("note", e.message); } refresh(); },
   async onSubmit(said, thread, mentions) {
     let keyNote = false; if (hasSecret(said)) { said = redactSecrets(said); keyNote = true; } // a pasted key never reaches the screen, model, session or memory
@@ -189,6 +190,7 @@ app = new App(r, {
     finally { stoppers.delete(thread); out.done(); app.busy(undefined, thread); refresh(); }
   },
 });
+app.setPins(prefs.pins?.[process.cwd()] ?? []);
 
 // ---- /connect and /models (OpenCode's flow): providers from models.dev, keys hidden and kept in the OS keychain ----
 async function refreshModels() { try { app.setModels(await accounts.allModels(), loop.modelName); } catch {} }
@@ -316,9 +318,9 @@ const where = `${branch ? branch + "  " : ""}${process.cwd().replace(process.env
 const recent = sessions.list(4).map(s => ({ id: s.id, title: s.title, age: ago(s.updated), turns: s.turns, thread: s.thread }));
 if (resumeArg !== undefined || wantContinue) { // -c: the latest here · --resume <id>: that one · --resume alone: pick
   const id = resumeArg ? sessions.resolveId(resumeArg) : wantContinue ? sessions.latest()?.id : undefined;
-  if (id) bringBack(id); else if (resumeArg === "" && recent.length) { app.home({ where, version: "0.6", brief: [], sessions: recent }); setTimeout(() => app.resume(), 50); }
-  else { app.home({ where, version: "0.6", brief: ["No saved session matched, so here's a fresh start."], sessions: recent }); }
-} else app.home({ where, version: "0.6", brief: !w.ok ? [w.brief[0]] : w.brief.length ? ["While you were away", ...w.brief.slice(0, 3)] : ["I'm awake. What are we working on?"], sessions: recent });
+  if (id) bringBack(id); else if (resumeArg === "" && recent.length) { app.home({ where, version: "0.8", brief: [], sessions: recent }); setTimeout(() => app.resume(), 50); }
+  else { app.home({ where, version: "0.8", brief: ["No saved session matched, so here's a fresh start."], sessions: recent }); }
+} else app.home({ where, version: "0.8", brief: !w.ok ? [w.brief[0]] : w.brief.length ? ["While you were away", ...w.brief.slice(0, 3)] : ["I'm awake. What are we working on?"], sessions: recent });
 if (wantDash) setTimeout(() => app.openDash(), 50);
 const idle = new Idle(core).add(tidyJob()).add(reflectJob(skills, loop)).add(dreamJob(skills, loop)).add(prepJob([], gate, skills));
 setInterval(async () => {

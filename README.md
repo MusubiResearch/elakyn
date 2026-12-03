@@ -5,7 +5,7 @@
 <p align="center">
   <a href="docs/architecture.md"><img src="https://img.shields.io/badge/Docs-architecture%20%C2%B7%20config%20%C2%B7%20security-D8432F?style=for-the-badge" alt="Docs"></a>
   <a href="https://github.com/VektraResearch/elakyn/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/VektraResearch/elakyn/ci.yml?style=for-the-badge&label=CI" alt="CI"></a>
-  <a href="https://github.com/VektraResearch/elakyn/releases"><img src="https://img.shields.io/badge/Release-v0.7.0%20preview-ECE9E3?style=for-the-badge" alt="Release"></a>
+  <a href="https://github.com/VektraResearch/elakyn/releases"><img src="https://img.shields.io/badge/Release-v0.8.0%20preview-ECE9E3?style=for-the-badge" alt="Release"></a>
   <a href="https://research.vektraindustries.com"><img src="https://img.shields.io/badge/Built%20by-Vektra%20Research-10132B?style=for-the-badge" alt="Built by Vektra Research"></a>
 </p>
 
@@ -19,13 +19,13 @@ Use any model you want: 300+ providers from [models.dev](https://models.dev), yo
 <tr><td><b>Asked, not assumed</b></td><td>Commands, edits and network use go through Kin's Gate, with the exact command or diff on the card. "Always" is offered only for plain commands, one project at a time.</td></tr>
 <tr><td><b>One memory</b></td><td>Intake is automatic and tagged by spool, and contradictions come to you. Dream and Reflect tidy it while you're away. They never interrupt, send or spend.</td></tr>
 <tr><td><b>A real terminal app</b></td><td>Multiline composer, <code>/</code> and <code>@</code> menus, streaming markdown, inline diffs, approval cards, a plan strip, and esc to stop.</td></tr>
-<tr><td><b>Parallel threads</b></td><td>Run threads side by side. Sessions save as you go, and you can resume, fork, rename, search or export them. A dashboard (<code>ctrl+\</code>) shows everything at once.</td></tr>
+<tr><td><b>Parallel threads</b></td><td>Run threads side by side. Sessions save as you go, and you can resume, fork, rename, search or export them. A dashboard (<code>ctrl+\</code>) shows everything at once: pin, search, and answer approvals right there.</td></tr>
 <tr><td><b>Your keys stay yours</b></td><td>Keys go into the system keychain through a hidden field and are bound to their provider's host. They never go in argv, chat, the journal or a spool's environment.</td></tr>
 </table>
 
 <p align="center"><img src="docs/img/working.png" alt="Kin working in the Elakyn terminal" width="90%"></p>
 
-> **Status: v0.7 preview.** It works end to end with OpenCode on Linux. Expect rough edges and breaking changes.
+> **Status: v0.8 preview.** It works end to end with OpenCode on Linux. Expect rough edges and breaking changes.
 
 ---
 

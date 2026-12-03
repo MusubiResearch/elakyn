@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.8.0 · 2026-12-03
+- **Dashboard:** pin threads with `ctrl+t` (they stay on top, marked ✦, and are saved per folder). Type `/` to search by name, title or last reply. Answer a thread that's waiting on you with `o`, `a` or `d` without opening it.
+- **Sidebar fits the terminal:** 22 columns when there's room, 18 when it's tight, and hidden under 96. It reflows when you resize, and long thread names truncate cleanly.
+- **Quieter home:** the footer no longer repeats the keys the launch menu already shows.
+- `elakyn --help` and `elakyn --version`, plus `scripts/install.sh`.
+
 ## v0.7.0 · 2026-12-03
 - **Providers:** `/connect`, `/models`, `/disconnect`, `elakyn auth` and `elakyn models`. 300+ providers from models.dev, local runtimes, keychain storage and host-bound keys.
 - **Security pass:** folder trust, plain-command-only grants, realpath containment, minimal spool environment, refusal of binary hijacks, stripping of terminal escapes, secret redaction, and 0700/0600 state.

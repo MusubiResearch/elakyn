@@ -16,6 +16,18 @@
 | `/theme` | `ink` (default) or `loom` |
 | `/quit` | Leave |
 
+## Dashboard keys
+
+| Key | What it does |
+|---|---|
+| `ctrl+\` | Open or close the dashboard |
+| `↑` `↓` | Select a thread |
+| `enter` | Open it, or send what you typed |
+| `/text` | Search threads by name, title or last reply |
+| `ctrl+t` | Pin or unpin (saved per folder) |
+| `o` `a` `d` | Allow once, always or deny a thread that's waiting on you |
+| `esc` | Clear the box, then close |
+
 ## CLI
 
 ```sh

@@ -28,6 +28,8 @@ export interface Handlers {
   files?(): string[];
   /** Saved sessions for this workspace (newest first) and what to do when you pick one. */
   sessions?(): SessionRow[]; onResume?(id: string): void;
+  /** A thread was pinned or unpinned (main saves pins per folder). */
+  onPin?(thread: string, on: boolean): void;
 }
 export interface Command { name: string; hint: string; run(): void | Promise<void> }
 export interface Reply { append(t: string): void; set(t: string): void; done(): void; readonly stopped: boolean }
@@ -56,7 +58,7 @@ export class App {
   private planBox: BoxRenderable; private planText: TextRenderable; private planItems: PlanItem[] | null = null; private planOpen = true;
   private queueLine: TextRenderable; private queues = new Map<string, string[]>(); private busyT = new Set<string>(); private labels = new Map<string, string>();
   private lives = new Map<string, Reply & { stop(): void }>(); private lastReply = new Map<string, string>(); private updated = new Map<string, number>(); private titles = new Map<string, string>(); private seen = new Set<string>();
-  private pendingThread = ""; private dash?: { box: BoxRenderable; list: TextRenderable; peek: TextRenderable; input: InputRenderable; head: TextRenderable; at: number; rows: string[] };
+  private pendingThread = ""; private pins = new Set<string>(); private sideW = 22; private dash?: { box: BoxRenderable; list: TextRenderable; peek: TextRenderable; input: InputRenderable; head: TextRenderable; at: number; rows: string[]; q: string };
   private get queue() { let q = this.queues.get(this.active); if (!q) this.queues.set(this.active, q = []); return q; }
   private get inflight() { return this.busyT.has(this.active); }
   private get live() { return this.lives.get(this.active); }
@@ -80,7 +82,8 @@ export class App {
     this.threadList = new TextRenderable(r, { content: "" }); this.spoolList = new TextRenderable(r, { content: "" });
     this.spindleText = new TextRenderable(r, { content: "" }); this.side.add(this.spindleText);
     this.side.add(label("THREADS")); this.side.add(this.threadList); this.side.add(label("SPOOLS")); this.side.add(this.spoolList);
-    this.side.visible = r.width >= 96; this.body.add(this.side);
+    this.body.add(this.side); this.fit();
+    (r as any).on?.("resize", () => { this.fit(); this.paintThreads(); this.paintMark(); this.paintDash(); this.paintStatus(); });
 
     this.planBox = new BoxRenderable(r, { flexDirection: "column", marginLeft: 2, marginRight: 2, paddingLeft: 2, paddingRight: 1, border: ["left"], borderColor: theme.lineHi, flexShrink: 0, marginBottom: 1 });
     this.planText = new TextRenderable(r, { content: "" }); this.planBox.add(this.planText); this.planBox.visible = false;
@@ -125,7 +128,7 @@ export class App {
   private paintMark() {
     const working = this.labels.size > 0 || this.busyT.size > 0 || this.st.idle !== "awake";
     const n = this.busyT.size, label = this.busyLabel || (n > 1 ? `${n} threads working` : n ? "working" : this.st.idle);
-    this.spindleText.content = st([fg(theme.text)(bold("Kin")), fg(theme.bg)("\n"), fg(working ? theme.warn : theme.dim)(label.slice(0, 17))]);
+    this.spindleText.content = st([fg(theme.text)(bold("Kin")), fg(theme.bg)("\n"), fg(working ? theme.warn : theme.dim)(label.slice(0, Math.max(8, this.sideW - 5)))]);
     if (working && !this.spinAnim) { let last = 0; this.spinAnim = this.anim(() => { const k = Math.floor(Date.now() / 140); if (k !== last) { last = k; this.spin = (this.spin + 1) % 6; this.paintStatus(); this.paintThreads(); this.paintDash(); } }); }
     if (!working && this.spinAnim) { this.spinAnim(); this.spinAnim = undefined; }
   }
@@ -194,13 +197,14 @@ export class App {
       this.homeStops.push(() => clearInterval(iv));
     }));
     if (!motion.on) { paintArt(20); paintEm(1); later(1); paintTip(1); }
+    this.paintStatus();
   }
   get onHome() { return !!this.homeBox; }
   private leaveHome(silent = false) {
     const b = this.homeBox; if (!b) return; this.homeBox = undefined;
     for (const s of this.homeStops) s(); this.homeStops = [];
     this.body.remove(b); b.destroyRecursively(); if (!silent) for (const [n, f] of this.feeds) f.visible = n === this.active;
-    if (!silent) { this.side.visible = this.r.width >= 96; this.paintThreads(); }
+    if (!silent) { this.fit(); this.paintThreads(); }
   }
 
   // ---------- threads ----------
@@ -224,7 +228,8 @@ export class App {
     this.threadList.content = st(this.threads.flatMap((n, i) => {
       const on = n === this.active, s = this.stateOf(n);
       const dot = s === "needs" ? fg(theme.warn)("◆") : s === "working" ? fg(theme.warn)(SPIN[this.frame % SPIN.length]) : on ? fg(theme.kin)("▍") : this.unread.has(n) ? fg(theme.kin)("•") : fg(theme.faint)(" ");
-      return [...(i ? [fg(theme.text)("\n")] : []), dot, fg(on ? theme.text : theme.dim)(" " + (n.length > 16 ? n.slice(0, 15) + "…" : n))];
+      const room = Math.max(6, this.sideW - 6 - (this.pins.has(n) ? 2 : 0));
+      return [...(i ? [fg(theme.text)("\n")] : []), dot, fg(on ? theme.text : theme.dim)(" " + (n.length > room ? n.slice(0, room - 1) + "…" : n)), ...(this.pins.has(n) ? [fg(theme.kinSoft)(" ✦")] : [])];
     }));
     this.crumb.content = t`${fg(theme.soft)(this.titles?.get?.(this.active) ?? this.active)}`;
   }
@@ -527,7 +532,13 @@ export class App {
   private async runPicker() { const p = this.pick!, c = p.shown[p.at]; this.closePalette(); await c?.run(); }
   closePalette(refocus = true) { if (!this.pick) return; this.r.root.remove(this.pick.box); this.pick.box.destroyRecursively(); this.pick = undefined; if (refocus) setTimeout(() => this.composer.focus(), 0); this.paintStatus(); }
   get paletteOpen() { return !!this.pick; }
-  toggleSidebar() { this.side.visible = !this.side.visible; }
+  toggleSidebar() { this.sideHidden = !this.side.visible; this.side.visible = !this.side.visible; }
+  private sideHidden = false;
+  /** v0.8: the sidebar fits the terminal. 22 cols when there's room, 18 when it's tight, gone under 96 (ctrl+b brings it back). */
+  private fit() {
+    const w = this.r.width; this.sideW = w >= 120 ? 22 : 18; this.side.width = this.sideW;
+    this.side.visible = !this.homeBox && !this.sideHidden && w >= 96;
+  }
   /** ctrl+o: unfold every tool row and long diff (a transcript view), or fold them back. */
   toggleDetail() { this.expanded = !this.expanded; for (const f of this.folds) f(this.expanded); this.toast(this.expanded ? "Showing all tool output" : "Tool output folded", 1500); }
 
@@ -536,7 +547,7 @@ export class App {
   // type to reply to that thread (a busy one queues it). On "+ New thread", typing dispatches a fresh thread
   // that runs in the background while you keep going. enter on an empty box opens the row; esc closes.
   openDash() {
-    if (this.dash) return this.closeDash(); if (this.pending) return; this.closePalette(false); this.composer.close(); this.composer.blur();
+    if (this.dash) return this.closeDash(); this.closePalette(false); this.composer.close(); this.composer.blur();
     const box = new BoxRenderable(this.r, { position: "absolute", top: 0, left: 0, width: "100%", height: "100%", zIndex: 80, flexDirection: "column", backgroundColor: theme.bg, paddingLeft: 3, paddingRight: 3, paddingTop: 1 });
     const head = new TextRenderable(this.r, { content: "", height: 1 });
     const list = new TextRenderable(this.r, { content: "", flexGrow: 1, marginTop: 1 });
@@ -547,22 +558,35 @@ export class App {
     inBox.add(input);
     const foot = new TextRenderable(this.r, { content: "", height: 1, marginTop: 1 });
     for (const x of [head, list, peek, inBox, foot]) box.add(x as any); this.r.root.add(box);
-    this.dash = { box, list, peek, input, head, at: 0, rows: [] }; this.paintDash();
+    this.dash = { box, list, peek, input, head, at: 0, rows: [], q: "" }; this.paintDash();
+    input.on(InputRenderableEvents.INPUT, () => { const v = input.value; const q = v.startsWith("/") ? v.slice(1).toLowerCase() : ""; if (q !== this.dash?.q) { this.dash!.q = q; this.paintDash(); } });
     const firstBusy = this.dash.rows.findIndex((n, i) => i > 0 && this.stateOf(n) !== "idle"); this.dash.at = firstBusy > 0 ? firstBusy : this.dash.rows.length > 1 ? 1 : 0;
     input.on(InputRenderableEvents.ENTER, () => this.dashEnter()); this.paintDash();
     this.tween(160, k => { box.backgroundColor = mix(this.r.width ? theme.bg : theme.bg, theme.bg, k); head.fg = mix(theme.bg, theme.text, k); });
-    foot.content = st(["↑↓ select", "enter open or send", "esc close", "ctrl+\\ back"].flatMap((x, i) => { const [k, ...r] = x.split(" "); return [fg(theme.faint)(i ? "   " : ""), fg(theme.soft)(k), fg(theme.faint)(" " + r.join(" "))]; }));
+    foot.content = st(["↑↓ select", "enter open or send", "/ search", "ctrl+t pin", "o a d answer", "esc close"].flatMap((x, i) => { const [k, ...r] = x.split(" "); return [fg(theme.faint)(i ? "   " : ""), fg(theme.soft)(k), fg(theme.faint)(" " + r.join(" "))]; }));
     setTimeout(() => input.focus(), 0); this.paintStatus();
   }
   closeDash() { const d = this.dash; if (!d) return; this.dash = undefined; this.r.root.remove(d.box); d.box.destroyRecursively(); setTimeout(() => this.composer.focus(), 0); this.paintStatus(); }
   get dashOpen() { return !!this.dash; }
+  /** Pin a thread: it stays at the top of the dashboard and the sidebar marks it ✦. */
+  pin(n: string) { if (this.pins.has(n)) this.pins.delete(n); else this.pins.add(n); this.h.onPin?.(n, this.pins.has(n)); this.paintThreads(); this.paintDash(); this.toast(this.pins.has(n) ? `Pinned ${n}` : `Unpinned ${n}`, 1000); }
+  get pinned() { return [...this.pins]; }
+  setPins(ns: string[]) { this.pins = new Set(ns); this.paintThreads(); this.paintDash(); }
   private dashKey(k: any, eat: () => void) {
     const d = this.dash!;
     if (k.name === "escape" || (k.ctrl && (k.name === "\\" || k.sequence === "\x1c"))) { eat(); if (d.input.value) { d.input.value = ""; this.paintDash(); } else this.closeDash(); return; }
-    if ((k.name === "up" || k.name === "down") && !d.input.value) { eat(); d.at = (d.at + (k.name === "up" ? d.rows.length - 1 : 1)) % d.rows.length; this.paintDash(); return; }
+    const row = d.rows[d.at];
+    if (k.ctrl && k.name === "t") { eat(); if (row && row !== "+") { this.pin(row); } return; }
+    // a thread waiting on you: answer it right here, no need to open it
+    if (this.pending && row === this.pendingThread && !d.input.value && !k.ctrl && !k.meta) {
+      const a = ({ o: "once", y: "once", a: "always", d: "deny", n: "deny" } as Record<string, Answer>)[k.name];
+      if (a) { eat(); this.answer(a); this.toast(a === "deny" ? `Denied for ${row}` : `Allowed for ${row}`, 1200); this.paintDash(); return; }
+    }
+    if ((k.name === "up" || k.name === "down") && (!d.input.value || d.input.value.startsWith("/"))) { eat(); d.at = (d.at + (k.name === "up" ? d.rows.length - 1 : 1)) % d.rows.length; this.paintDash(); return; }
   }
   private dashEnter() {
-    const d = this.dash!, row = d.rows[d.at], text = d.input.value.trim();
+    const d = this.dash!, row = d.rows[d.at]; let text = d.input.value.trim();
+    if (text.startsWith("/")) { d.input.value = ""; d.q = ""; if (row && row !== "+") { this.closeDash(); this.thread(row); } else this.paintDash(); return; }
     if (!text) { if (row === "+") { this.closeDash(); return; } this.closeDash(); this.thread(row); return; }
     d.input.value = "";
     if (row === "+") { // dispatch: a fresh thread named from the ask, running in the background
@@ -576,8 +600,9 @@ export class App {
   private paintDash() {
     const d = this.dash; if (!d) return;
     const order: ThreadState[] = ["needs", "working", "done", "idle"];
-    const names = [...this.feeds.keys()].sort((a, b) => order.indexOf(this.stateOf(a)) - order.indexOf(this.stateOf(b)) || (this.updated.get(b) ?? 0) - (this.updated.get(a) ?? 0));
-    const sel = d.rows[d.at]; d.rows = ["+", ...names]; if (sel) d.at = Math.max(0, d.rows.indexOf(sel));
+    const hit = (n: string) => !d.q || [n, this.titles.get(n) ?? "", this.lastReply.get(n) ?? ""].some(x => x.toLowerCase().includes(d.q));
+    const names = [...this.feeds.keys()].filter(hit).sort((a, b) => (+this.pins.has(b) - +this.pins.has(a)) || order.indexOf(this.stateOf(a)) - order.indexOf(this.stateOf(b)) || (this.updated.get(b) ?? 0) - (this.updated.get(a) ?? 0));
+    const sel = d.rows[d.at]; d.rows = d.q ? names : ["+", ...names]; d.at = sel && d.rows.includes(sel) ? d.rows.indexOf(sel) : Math.min(d.at, Math.max(0, d.rows.length - 1));
     const count = (s: ThreadState) => names.filter(n => this.stateOf(n) === s).length;
     const chip = (g: string, c: any, n: number, l: string) => n ? [fg(c)(g + " "), fg(theme.soft)(`${n} ${l}`), fg(theme.faint)("   ")] : [];
     d.head.content = st([fg(theme.kin)("◆ "), fg(theme.text)(bold("threads")), fg(theme.faint)(`   ${process.cwd().replace(process.env.HOME ?? "~", "~")}`.slice(0, 50)), fg(theme.bg)("        "),
@@ -591,14 +616,18 @@ export class App {
       const s = this.stateOf(n), glyph = s === "needs" ? fg(theme.warn)("◆") : s === "working" ? fg(theme.warn)(SPIN[this.frame % SPIN.length]) : s === "done" ? fg(theme.ok)("✓") : fg(theme.faint)("○");
       const title = this.titles.get(n) ?? "", what = s === "needs" ? "waiting on your OK" : s === "working" ? (this.labels.get(n) ?? "working") + ((this.queues.get(n)?.length ?? 0) ? ` · ${this.queues.get(n)!.length} queued` : "") : (this.lastReply.get(n) ?? "").replace(/\s+/g, " ");
       const left = `${n}${title ? " · " + title : ""}`, lw = Math.min(46, Math.floor(W * 0.45)), rw = W - lw - 12;
-      lines.push(fg(on ? theme.kin : theme.bg)(on ? "▌" : " "), glyph, fg(on ? theme.text : theme.soft)(" " + (left.length > lw ? left.slice(0, lw - 1) + "…" : left).padEnd(lw + 1)),
+      lines.push(fg(on ? theme.kin : theme.bg)(on ? "▌" : " "), glyph, fg(theme.kinSoft)(this.pins.has(n) ? " ✦" : "  "), fg(on ? theme.text : theme.soft)((left.length > lw ? left.slice(0, lw - 1) + "…" : left).padEnd(lw + 1)),
         fg(s === "working" || s === "needs" ? theme.warn : theme.dim)((what.length > rw ? what.slice(0, rw - 1) + "…" : what).padEnd(rw)), fg(theme.faint)(age(n).padStart(6)));
     });
+    if (d.q && !names.length) lines.push(fg(theme.faint)(`No thread matches "${d.q}".`));
     d.list.content = st(lines);
     const row = d.rows[d.at];
     if (row === "+" || !row) { d.peek.visible = false; d.input.placeholder = "Dispatch a new thread…"; }
     else { const last = (this.lastReply.get(row) ?? "").trim(), s = this.stateOf(row);
       d.peek.visible = true; d.input.placeholder = this.busyT.has(row) ? `Queue a message for ${row}…` : `Reply to ${row}…   (enter on empty opens it)`;
+      if (s === "needs" && this.pending) { d.input.placeholder = "o allow once · a always · d deny";
+        d.peek.content = st([fg(theme.warn)(`${row}  ·  needs your OK\n`), fg(theme.faint)("$ "), fg(theme.text)(this.pending.what.length > 240 ? this.pending.what.slice(0, 239) + "…" : this.pending.what),
+          fg(theme.faint)("\n\n"), fg(theme.ok)("o"), fg(theme.soft)(" allow once   "), fg(theme.ok)("a"), fg(theme.soft)(" always   "), fg(theme.kin)("d"), fg(theme.soft)(" deny")]); return; }
       const body = last ? (last.length > 280 ? last.slice(0, 279) + "…" : last) : s === "working" ? "She's on it…" : "Nothing yet.";
       d.peek.content = st([fg(theme.faint)(`${row}  ·  ${s === "needs" ? "needs your OK" : s === "working" ? this.labels.get(row) ?? "working" : "last reply"}  ·  ${age(row) || "—"}\n`), fg(theme.soft)(body)]); }
   }
@@ -642,6 +671,7 @@ export class App {
       if (k.name === "backspace") { p.buf = [...p.buf].slice(0, -1).join(""); return this.paintSecret(); }
       if (k.ctrl && k.name === "u") { p.buf = ""; return this.paintSecret(); }
       const ch = k.sequence ?? ""; if (!k.ctrl && !k.meta && ch && !/[\x00-\x1f\x7f]/.test(ch)) { p.buf += ch; this.paintSecret(); } return; }
+    if (this.dash) return this.dashKey(k, eat);
     if (this.pending) {
       const p = this.pending; eat();
       if (k.name === "left") { p.pick = (p.pick + 2) % 3; this.paintButtons(); return; }
@@ -650,7 +680,6 @@ export class App {
       if (k.ctrl && k.name === "o") return this.toggleDetail();
       const a = ({ o: "once", y: "once", a: "always", d: "deny", n: "deny", escape: "deny" } as Record<string, Answer>)[k.name]; if (a) this.answer(a); return;
     }
-    if (this.dash) return this.dashKey(k, eat);
     if (this.pick) {
       const p = this.pick;
       if (k.name === "escape") { eat(); this.closePalette(); }
@@ -693,6 +722,7 @@ export class App {
   }
   private hints(): string {
     if (this.dash) return "esc close";
+    if (this.homeBox) return "";
     if (this.secretP) return "enter save · esc cancel";
     if (this.pending) return "←/→ choose · enter confirm · o a d";
     if (this.pick) return "↑↓ move · enter run · esc close";
