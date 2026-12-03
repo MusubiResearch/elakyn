@@ -1,0 +1,11 @@
+name: Idea
+description: A feature, a spool, or a change to how Kin works
+labels: [idea]
+body:
+  - type: textarea
+    id: problem
+    attributes: { label: What problem does it solve? }
+    validations: { required: true }
+  - type: textarea
+    id: shape
+    attributes: { label: What would it look like? }

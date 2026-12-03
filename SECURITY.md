@@ -16,4 +16,4 @@ Please don't open a public issue. Email **vektraindustries@proton.me** with "Ela
 
 ## How Elakyn is built to be safe
 
-See `02_design/12_security.md` in the design package. In short: an OS sandbox around every spool, a Gate that asks before commands and network, grants scoped per project, folder trust for repo config that runs code, keys only in the system keychain and never in argv or chat, and no listening ports.
+In short: an OS sandbox around every spool, a Gate that asks before commands and network, grants scoped per project, folder trust for repo config that runs code, keys only in the system keychain and never in argv or chat, and no listening ports.

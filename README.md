@@ -1,20 +1,60 @@
-# Elakyn (v0.7)
+# Elakyn
 
-Open-source, self-adapting harness of harnesses. Character: Kin. By Vektra Research.
-Built from scratch. Hermes, OpenClaw, OpenCode, pi, Codex, Goose and I.L.O. are references only.
+**The harness that runs your harnesses.**
+
+Elakyn (EL-uh-kin) gives you one calm terminal, and one companion in it: **Kin**. Kin runs the coding agents you already use, such as OpenCode (first), Hermes and OpenClaw, as *spools*. Every spool is fenced by an OS sandbox, every risky step is asked through Kin's Gate, and every effect is journaled. Kin remembers how you work, proposes changes to herself, and waits for your OK.
+
+<p align="center"><img src="docs/img/working.png" alt="Kin working in the Elakyn terminal" width="90%"></p>
+
+> **Status: v0.7 preview.** It works end to end with OpenCode on Linux. Expect rough edges and breaking changes.
+
+## Why
+
+Every coding agent ships its own permissions, its own memory and its own way of doing things. Elakyn sits one level up. You talk to Kin, and she picks the spool, holds the keys, decides what each one may touch, and keeps one memory across all of them.
+
+## What's in v0.7
+
+- **Kin's loop:** threads that run side by side, saved sessions (resume, fork, rename, search) and a dashboard of every thread.
+- **Spools over ACP:** OpenCode is live through the Agent Client Protocol. Hermes is next.
+- **Providers:** `/connect` and `/models` work with any of 300+ providers on models.dev, plus local runtimes (Ollama, LM Studio). Keys go into the system keychain through a hidden field. They never go in argv or chat.
+- **The Gate:** commands, edits and network use are asked first. Grants are scoped to the project, and "always" is offered only for plain commands.
+- **OS sandbox:** bubblewrap on Linux and Seatbelt on macOS. Modes are `workspace` (default), `read-only`, `strict` and `off`. Secrets are hidden from spools, and the repo's `.git/hooks` and config are read-only.
+- **Folder trust:** a repo's own config can't run code until you trust the folder.
+- **Memory:** intake is automatic and tagged by spool, and contradictions come to you. Dream and Reflect run when idle. They never interrupt, never send anything and never spend.
+
+<p align="center"><img src="docs/img/dashboard.png" alt="The thread dashboard" width="45%"> <img src="docs/img/home.png" alt="First launch" width="45%"></p>
+
+## Try it
+
+Elakyn isn't on npm yet. From a clone:
+
+```sh
+# Kin core (Node 22)
+cd packages/kin && npm test
+
+# The terminal app (Bun 1.3+)
+bun install
+cd packages/tui && bun src/main.ts
+```
+
+Inside, `/connect` adds a model provider, `/opencode` starts the OpenCode spool, `/sandbox` shows or changes the fence, and `ctrl+p` opens everything else.
 
 ## Anatomy
-- `crates/elakyn-core` (Rust): skeleton and sealed memory core. Journal, effect broker, memory intake scan.
-- `packages/kin` (TypeScript): living tissue. Her loop, threads, spool adapters.
-- `packages/tui` (TypeScript, OpenTUI on Bun): the terminal app.
-- Bridge: napi-rs (planned). Until it compiles, `kin` runs on `DevCore`, a TypeScript stand-in with the same contract.
 
-## Run the tests
-- `cd packages/kin && npm test` (Node 22; the sandbox tests need bubblewrap on Linux)
-- `cd packages/tui && bun test`
+| Part | What it is |
+|---|---|
+| `packages/kin` | Kin's core in TypeScript: loop, Gate, threads, memory, spool adapters, sandbox |
+| `packages/tui` | The terminal app on [OpenTUI](https://github.com/anomalyco/opentui) |
+| `crates/elakyn-core` | The Rust skeleton: journal, effect broker, memory intake. The napi-rs bridge is planned |
 
 ## Security
-Every spool runs inside an OS sandbox (bubblewrap on Linux, Seatbelt on macOS) and behind Kin's Gate. Report problems privately: see SECURITY.md.
 
-## Status
-Private preview. Not published. Licence pending (Apache-2.0 recommended), so no LICENSE file yet: all rights reserved until it is chosen.
+Elakyn runs other agents on your machine, so safety is the product. To report a problem privately, see [SECURITY.md](SECURITY.md).
+
+## Credits
+
+Built from scratch. We studied the public code and docs of OpenCode, Hermes Agent, OpenClaw, pi, Goose, Codex CLI and Grok Build (all MIT or Apache-2.0) for ideas, and copied no code. Thank you to all of them.
+
+---
+
+By **[Vektra Research](https://github.com/VektraResearch)**. Humans stay in command.

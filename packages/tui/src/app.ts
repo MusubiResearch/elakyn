@@ -1,5 +1,5 @@
 // Kin's terminal face (v0.3). Knows nothing about models or disks: main.ts wires it to the core.
-// Design rules (borrowed from Hark): answer first, one thing per message, cards for anything you act on,
+// Design rules: answer first, one thing per message, cards for anything you act on,
 // live cards for work you can watch, nothing shouts, nothing blocks you except a real question.
 // v0.3 (see 01_research/tui-ux-teardown.md): multiline composer with history, / and @ menus, esc to stop,
 // queued messages, folded tool rows, inline diffs, a plan strip, models in the palette, one shared motion clock.

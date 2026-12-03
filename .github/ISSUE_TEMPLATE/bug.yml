@@ -1,0 +1,22 @@
+name: Bug
+description: Something in Elakyn or Kin doesn't work
+labels: [bug]
+body:
+  - type: markdown
+    attributes: { value: "Security problem? Please don't file it here. See SECURITY.md." }
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: "What you did, what you expected, what you got." }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: "Version / commit" }
+  - type: input
+    id: os
+    attributes: { label: OS and sandbox, description: "e.g. Ubuntu 24.04, workspace (bwrap)" }
+  - type: input
+    id: spool
+    attributes: { label: Spool and model, description: "e.g. OpenCode 2.4.4, deepseek-v4.1-flash-free" }
+  - type: textarea
+    id: logs
+    attributes: { label: Logs, description: "Remove any keys or private paths first.", render: text }
