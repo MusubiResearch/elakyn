@@ -4,8 +4,8 @@
 
 <p align="center">
   <a href="docs/architecture.md"><img src="https://img.shields.io/badge/Docs-architecture%20%C2%B7%20config%20%C2%B7%20security-D8432F?style=for-the-badge" alt="Docs"></a>
-  <a href="https://github.com/VektraResearch/elakyn/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/VektraResearch/elakyn/ci.yml?style=for-the-badge&label=CI" alt="CI"></a>
-  <a href="https://github.com/VektraResearch/elakyn/releases"><img src="https://img.shields.io/badge/Release-v0.8.0%20preview-ECE9E3?style=for-the-badge" alt="Release"></a>
+  <a href="https://github.com/MusubiResearch/elakyn/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/MusubiResearch/elakyn/ci.yml?style=for-the-badge&label=CI" alt="CI"></a>
+  <a href="https://github.com/MusubiResearch/elakyn/releases"><img src="https://img.shields.io/badge/Release-v0.8.0%20preview-ECE9E3?style=for-the-badge" alt="Release"></a>
   <a href="https://research.vektraindustries.com"><img src="https://img.shields.io/badge/Built%20by-Musubi%20Research-10132B?style=for-the-badge" alt="Built by Musubi Research"></a>
 </p>
 
@@ -34,7 +34,7 @@ Use any model you want: 300+ providers from [models.dev](https://models.dev), yo
 ### Linux, macOS, WSL2
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/VektraResearch/elakyn/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/MusubiResearch/elakyn/main/scripts/install.sh | bash
 ```
 
 The installer clones Elakyn, installs [Bun](https://bun.sh) if it's missing, and puts `elakyn` in `~/.local/bin`. On Linux, install `bubblewrap` so spools run fenced. For the OpenCode spool, put `opencode` on your PATH.
@@ -42,7 +42,7 @@ The installer clones Elakyn, installs [Bun](https://bun.sh) if it's missing, and
 ### From source
 
 ```bash
-git clone https://github.com/VektraResearch/elakyn && cd elakyn
+git clone https://github.com/MusubiResearch/elakyn && cd elakyn
 bun install
 npm test        # Kin core (Node 22) and the terminal app
 npm run tui     # open Elakyn
@@ -92,7 +92,9 @@ Elakyn runs other agents on your machine, so safety is the product. To report a 
 
 ## About the name
 
-Musubi (結び) means a knot. In Shinto, musubi is the force that brings things into being and binds them together. Elakyn ties many agents into one pattern that stays yours, so it fits. Musubi Research is the open research lab of Vektra Industries.
+<p align="center"><img src="docs/img/musubi.png" alt="Musubi Research" width="140">&nbsp;&nbsp;<img src="docs/img/kin.png" alt="Kin" width="140"></p>
+
+Musubi (結び) means a knot. In Shinto, musubi is the force that brings things into being and binds them together. Elakyn ties many agents into one pattern that stays yours, so it fits. Kin wears it too: the red cord on her obi is tied in an awaji knot, the kind used for bonds meant to last. Musubi Research is the open research lab of Vektra Industries.
 
 ## Credits
 
@@ -100,4 +102,4 @@ Built from scratch. We studied the public code and docs of OpenCode, Hermes Agen
 
 ---
 
-By **[Musubi Research](https://github.com/VektraResearch)**. Humans stay in command.
+By **[Musubi Research](https://github.com/MusubiResearch)**. Humans stay in command.

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Elakyn installer: Linux, macOS, WSL2.
-# curl -fsSL https://raw.githubusercontent.com/VektraResearch/elakyn/main/scripts/install.sh | bash
+# curl -fsSL https://raw.githubusercontent.com/MusubiResearch/elakyn/main/scripts/install.sh | bash
 set -euo pipefail
-REPO="${ELAKYN_REPO:-https://github.com/VektraResearch/elakyn}"
+REPO="${ELAKYN_REPO:-https://github.com/MusubiResearch/elakyn}"
 SRC="${ELAKYN_SRC:-$HOME/.local/share/elakyn}"
 BIN="${ELAKYN_BIN:-$HOME/.local/bin}"
 say() { printf '\033[38;2;216;67;47m◆\033[0m %s\n' "$*"; }
