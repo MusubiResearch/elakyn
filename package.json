@@ -1,1 +1,11 @@
-{ "name": "elakyn", "private": true, "workspaces": ["packages/*"] }
+{
+  "name": "elakyn",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "test": "npm --prefix packages/kin test && cd packages/tui && bun test",
+    "test:kin": "npm --prefix packages/kin test",
+    "test:tui": "cd packages/tui && bun test",
+    "tui": "cd packages/tui && bun src/main.ts"
+  }
+}

@@ -1,6 +1,14 @@
-# Elakyn
+<p align="center"><img src="docs/img/banner.png" alt="Elakyn: the harness that runs your harnesses" width="100%"></p>
 
-**The harness that runs your harnesses.**
+<p align="center">
+  <a href="https://github.com/VektraResearch/elakyn/actions/workflows/ci.yml"><img src="https://github.com/VektraResearch/elakyn/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/version-0.7.0--preview-D8432F" alt="version">
+  <img src="https://img.shields.io/badge/node-22-ECE9E3" alt="node 22">
+  <img src="https://img.shields.io/badge/bun-1.3%2B-ECE9E3" alt="bun 1.3+">
+  <img src="https://img.shields.io/badge/sandbox-bwrap%20%7C%20seatbelt-0B0B0D" alt="sandbox">
+</p>
+
+<p align="center"><a href="docs/architecture.md">Architecture</a> · <a href="docs/configuration.md">Configuration</a> · <a href="docs/security-model.md">Security model</a> · <a href="docs/roadmap.md">Roadmap</a> · <a href="CHANGELOG.md">Changelog</a></p>
 
 Elakyn (EL-uh-kin) gives you one calm terminal, and one companion in it: **Kin**. Kin runs the coding agents you already use, such as OpenCode (first), Hermes and OpenClaw, as *spools*. Every spool is fenced by an OS sandbox, every risky step is asked through Kin's Gate, and every effect is journaled. Kin remembers how you work, proposes changes to herself, and waits for your OK.
 
@@ -29,13 +37,13 @@ Every coding agent ships its own permissions, its own memory and its own way of 
 Elakyn isn't on npm yet. From a clone:
 
 ```sh
-# Kin core (Node 22)
-cd packages/kin && npm test
-
-# The terminal app (Bun 1.3+)
-bun install
-cd packages/tui && bun src/main.ts
+git clone https://github.com/VektraResearch/elakyn && cd elakyn
+bun install          # Bun 1.3+
+npm test             # Kin core (Node 22) and the terminal app
+npm run tui          # open Elakyn
 ```
+
+On Linux, install `bubblewrap` so spools run fenced. For the OpenCode spool, put `opencode` on your PATH.
 
 Inside, `/connect` adds a model provider, `/opencode` starts the OpenCode spool, `/sandbox` shows or changes the fence, and `ctrl+p` opens everything else.
 

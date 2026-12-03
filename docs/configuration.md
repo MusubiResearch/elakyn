@@ -1,0 +1,58 @@
+# Configuration
+
+## Slash commands
+
+| Command | What it does |
+|---|---|
+| `/connect [provider]` | Add a model provider. The key goes in a hidden field, then into your keychain. `/connect custom <id> <url> [models]` adds any OpenAI-compatible endpoint |
+| `/models`, `/model` | Pick a model |
+| `/disconnect <provider> [label]` | Remove a saved key |
+| `/opencode`, `/oc` | Start the OpenCode spool |
+| `/sandbox [workspace\|read-only\|strict\|off]` | Show or change the fence. Turning it off asks first |
+| `/new`, `/fork`, `/rename`, `/resume`, `/dashboard` | Threads and sessions |
+| `/grants`, `/revoke` | See and take back what spools may do |
+| `/untrust` | Take back trust for this folder |
+| `/skills`, `/adopt`, `/reject`, `/wrong` | Kin's proposals and corrections |
+| `/theme` | `ink` (default) or `loom` |
+| `/quit` | Leave |
+
+## CLI
+
+```sh
+elakyn auth login | list | switch | logout
+elakyn models
+```
+
+Keys are never accepted as arguments, so they never land in your shell history.
+
+## Environment
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ELAKYN_HOME` | `~/.elakyn` | Where Kin keeps her state |
+| `ELAKYN_BASE_URL`, `ELAKYN_MODEL`, `ELAKYN_API_KEY` | local Ollama | A model without `/connect` |
+| `ELAKYN_MODELS` | | Seeds the model list, comma separated |
+| `ELAKYN_OPENCODE`, `ELAKYN_OPENCODE_MODEL` | `opencode` on PATH | The OpenCode binary and its model |
+| `ELAKYN_SANDBOX` | `workspace` | `workspace`, `read-only`, `strict` or `off` |
+| `ELAKYN_SANDBOX_BACKEND` | auto | Force `bwrap`, `seatbelt` or `none` |
+| `ELAKYN_NETWORK` | on | `off` cuts spools off the network (Linux) |
+| `ELAKYN_KEYRING` | system | `file` stores keys in a 0600 file instead |
+| `ELAKYN_THEME` | `ink` | `ink` or `loom` |
+| `ELAKYN_MOTION` | on | `off` stops every animation |
+
+A saved account beats an environment variable.
+
+## Files in `~/.elakyn`
+
+The folder is 0700, and each file is 0600.
+
+| File | Holds |
+|---|---|
+| `accounts.json` | Which providers you've connected (no keys) |
+| `credentials.json` | Keys, only when `ELAKYN_KEYRING=file` |
+| `grants.json`, `trusted.json`, `trust.json` | Permissions and folder trust |
+| `journal.jsonl` | Every effect, hash-chained |
+| `memory.json` | What Kin remembers |
+| `sessions/<folder>/<id>.jsonl` | Your threads |
+| `cache/models.json` | The models.dev catalog |
+| `tui.json` | Theme and sandbox mode |
