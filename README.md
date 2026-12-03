@@ -1,51 +1,78 @@
-<p align="center"><img src="docs/img/banner.png" alt="Elakyn: the harness that runs your harnesses" width="100%"></p>
+<p align="center"><img src="docs/img/banner.png" alt="Elakyn" width="100%"></p>
+
+# Elakyn ◆
 
 <p align="center">
-  <a href="https://github.com/VektraResearch/elakyn/actions/workflows/ci.yml"><img src="https://github.com/VektraResearch/elakyn/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/version-0.7.0--preview-D8432F" alt="version">
-  <img src="https://img.shields.io/badge/node-22-ECE9E3" alt="node 22">
-  <img src="https://img.shields.io/badge/bun-1.3%2B-ECE9E3" alt="bun 1.3+">
-  <img src="https://img.shields.io/badge/sandbox-bwrap%20%7C%20seatbelt-0B0B0D" alt="sandbox">
+  <a href="docs/architecture.md"><img src="https://img.shields.io/badge/Docs-architecture%20%C2%B7%20config%20%C2%B7%20security-D8432F?style=for-the-badge" alt="Docs"></a>
+  <a href="https://github.com/VektraResearch/elakyn/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/VektraResearch/elakyn/ci.yml?style=for-the-badge&label=CI" alt="CI"></a>
+  <a href="https://github.com/VektraResearch/elakyn/releases"><img src="https://img.shields.io/badge/Release-v0.7.0%20preview-ECE9E3?style=for-the-badge" alt="Release"></a>
+  <a href="https://research.vektraindustries.com"><img src="https://img.shields.io/badge/Built%20by-Vektra%20Research-10132B?style=for-the-badge" alt="Built by Vektra Research"></a>
 </p>
 
-<p align="center"><a href="docs/architecture.md">Architecture</a> · <a href="docs/configuration.md">Configuration</a> · <a href="docs/security-model.md">Security model</a> · <a href="docs/roadmap.md">Roadmap</a> · <a href="CHANGELOG.md">Changelog</a></p>
+**The harness that runs your harnesses, built by [Vektra Research](https://research.vektraindustries.com).** Elakyn (EL-uh-kin) gives you one calm terminal with one companion in it: **Kin**. Kin runs the coding agents you already use, such as OpenCode, Hermes and OpenClaw, as *spools*. She fences each one in an OS sandbox, asks you before anything risky, and keeps one memory across all of them. She learns how you work, proposes changes to herself, and waits for your OK.
 
-Elakyn (EL-uh-kin) gives you one calm terminal, and one companion in it: **Kin**. Kin runs the coding agents you already use, such as OpenCode (first), Hermes and OpenClaw, as *spools*. Every spool is fenced by an OS sandbox, every risky step is asked through Kin's Gate, and every effect is journaled. Kin remembers how you work, proposes changes to herself, and waits for your OK.
+Use any model you want: 300+ providers from [models.dev](https://models.dev), your own endpoint, or a local runtime like Ollama. Switch with `/models`, with no lock-in.
+
+<table>
+<tr><td><b>Agents as spools</b></td><td>Run full coding agents headless over the <a href="https://agentclientprotocol.com">Agent Client Protocol</a>. OpenCode is live, Hermes is next, and every spool answers to the same Gate.</td></tr>
+<tr><td><b>Fenced by default</b></td><td>Each spool runs inside bubblewrap (Linux) or Seatbelt (macOS). Your keys, SSH folder and <code>~/.elakyn</code> are hidden, and <code>.git/hooks</code> is read-only.</td></tr>
+<tr><td><b>Asked, not assumed</b></td><td>Commands, edits and network use go through Kin's Gate, with the exact command or diff on the card. "Always" is offered only for plain commands, one project at a time.</td></tr>
+<tr><td><b>One memory</b></td><td>Intake is automatic and tagged by spool, and contradictions come to you. Dream and Reflect tidy it while you're away. They never interrupt, send or spend.</td></tr>
+<tr><td><b>A real terminal app</b></td><td>Multiline composer, <code>/</code> and <code>@</code> menus, streaming markdown, inline diffs, approval cards, a plan strip, and esc to stop.</td></tr>
+<tr><td><b>Parallel threads</b></td><td>Run threads side by side. Sessions save as you go, and you can resume, fork, rename, search or export them. A dashboard (<code>ctrl+\</code>) shows everything at once.</td></tr>
+<tr><td><b>Your keys stay yours</b></td><td>Keys go into the system keychain through a hidden field and are bound to their provider's host. They never go in argv, chat, the journal or a spool's environment.</td></tr>
+</table>
 
 <p align="center"><img src="docs/img/working.png" alt="Kin working in the Elakyn terminal" width="90%"></p>
 
 > **Status: v0.7 preview.** It works end to end with OpenCode on Linux. Expect rough edges and breaking changes.
 
-## Why
+---
 
-Every coding agent ships its own permissions, its own memory and its own way of doing things. Elakyn sits one level up. You talk to Kin, and she picks the spool, holds the keys, decides what each one may touch, and keeps one memory across all of them.
+## Quick Install
 
-## What's in v0.7
+### Linux, macOS, WSL2
 
-- **Kin's loop:** threads that run side by side, saved sessions (resume, fork, rename, search) and a dashboard of every thread.
-- **Spools over ACP:** OpenCode is live through the Agent Client Protocol. Hermes is next.
-- **Providers:** `/connect` and `/models` work with any of 300+ providers on models.dev, plus local runtimes (Ollama, LM Studio). Keys go into the system keychain through a hidden field. They never go in argv or chat.
-- **The Gate:** commands, edits and network use are asked first. Grants are scoped to the project, and "always" is offered only for plain commands.
-- **OS sandbox:** bubblewrap on Linux and Seatbelt on macOS. Modes are `workspace` (default), `read-only`, `strict` and `off`. Secrets are hidden from spools, and the repo's `.git/hooks` and config are read-only.
-- **Folder trust:** a repo's own config can't run code until you trust the folder.
-- **Memory:** intake is automatic and tagged by spool, and contradictions come to you. Dream and Reflect run when idle. They never interrupt, never send anything and never spend.
+```bash
+curl -fsSL https://raw.githubusercontent.com/VektraResearch/elakyn/main/scripts/install.sh | bash
+```
+
+The installer clones Elakyn, installs [Bun](https://bun.sh) if it's missing, and puts `elakyn` in `~/.local/bin`. On Linux, install `bubblewrap` so spools run fenced. For the OpenCode spool, put `opencode` on your PATH.
+
+### From source
+
+```bash
+git clone https://github.com/VektraResearch/elakyn && cd elakyn
+bun install
+npm test        # Kin core (Node 22) and the terminal app
+npm run tui     # open Elakyn
+```
+
+---
+
+## Getting Started
+
+```bash
+elakyn                  # open Kin in this folder
+elakyn -c               # continue the last thread here
+elakyn --resume         # pick a saved thread
+elakyn dashboard        # every thread at a glance
+elakyn auth login       # connect a model provider
+elakyn models           # list the models you can use
+elakyn --help           # everything else
+```
+
+Inside, `/connect` adds a provider, `/opencode` starts the OpenCode spool, `/sandbox` shows or changes the fence, and `ctrl+p` opens everything else.
+
+📖 **[Configuration →](docs/configuration.md)** · **[Architecture →](docs/architecture.md)** · **[Security model →](docs/security-model.md)** · **[Roadmap →](docs/roadmap.md)**
 
 <p align="center"><img src="docs/img/dashboard.png" alt="The thread dashboard" width="45%"> <img src="docs/img/home.png" alt="First launch" width="45%"></p>
 
-## Try it
+---
 
-Elakyn isn't on npm yet. From a clone:
+## Why
 
-```sh
-git clone https://github.com/VektraResearch/elakyn && cd elakyn
-bun install          # Bun 1.3+
-npm test             # Kin core (Node 22) and the terminal app
-npm run tui          # open Elakyn
-```
-
-On Linux, install `bubblewrap` so spools run fenced. For the OpenCode spool, put `opencode` on your PATH.
-
-Inside, `/connect` adds a model provider, `/opencode` starts the OpenCode spool, `/sandbox` shows or changes the fence, and `ctrl+p` opens everything else.
+Every coding agent ships its own permissions, its own memory and its own habits. Elakyn sits one level up. You talk to Kin, and she picks the spool, holds the keys, decides what each one may touch, and remembers across all of them. Read who she is in [SOUL.md](SOUL.md).
 
 ## Anatomy
 
@@ -54,6 +81,10 @@ Inside, `/connect` adds a model provider, `/opencode` starts the OpenCode spool,
 | `packages/kin` | Kin's core in TypeScript: loop, Gate, threads, memory, spool adapters, sandbox |
 | `packages/tui` | The terminal app on [OpenTUI](https://github.com/anomalyco/opentui) |
 | `crates/elakyn-core` | The Rust skeleton: journal, effect broker, memory intake. The napi-rs bridge is planned |
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Coding agents working on this repo should read [AGENTS.md](AGENTS.md) first.
 
 ## Security
 

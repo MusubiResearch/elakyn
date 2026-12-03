@@ -1,3 +1,4 @@
+#!/usr/bin/env bun
 // Run: bun src/main.ts [-c | --resume [id] | dashboard]   ·   bun src/main.ts sessions list|search <q>|delete <id>   ·   bun src/main.ts export <id> [file]
 // (ELAKYN_BASE_URL / ELAKYN_MODEL / ELAKYN_API_KEY pick the model; ELAKYN_MODELS="a,b,c" seeds the model list)
 import { createCliRenderer } from "@opentui/core"; import { join, relative, resolve } from "node:path"; import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -7,7 +8,20 @@ import { DiskCore, defaultHome, ModelLoop, Gate, wake, Idle, dreamJob, SkillStor
 import { realpathSync } from "node:fs";
 
 // ---- sessions from the shell (no TUI): list, search, delete, export ----
-const argv = process.argv.slice(2), sessions = new SessionStore(process.cwd());
+const argv = process.argv.slice(2);
+if (argv[0] === "--version" || argv[0] === "-v") { console.log("elakyn 0.7.0"); process.exit(0); }
+if (argv[0] === "--help" || argv[0] === "-h" || argv[0] === "help") { console.log(`elakyn: the harness that runs your harnesses
+
+  elakyn                      open Kin in this folder
+  elakyn -c                   continue the last thread here
+  elakyn --resume [id]        pick a saved thread
+  elakyn dashboard            every thread at a glance
+  elakyn sessions list|search <q>|delete <id>
+  elakyn export <id> [file]   a thread as markdown
+  elakyn auth login|list|switch|logout
+  elakyn models [provider]
+  elakyn --version`); process.exit(0); }
+const sessions = new SessionStore(process.cwd());
 const row = (s: { id: string; title: string; updated: number; turns: number }) => `${s.id.slice(0, 8)}  ${ago(s.updated).padStart(8)}  ${String(s.turns).padStart(3)} turn${s.turns === 1 ? " " : "s"}  ${s.title}`;
 if (argv[0] === "sessions") {
   const [, sub, ...rest] = argv; const q = rest.join(" ");
