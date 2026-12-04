@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.9.0 "Threaded" · 2026-12-04
+- **One-line install, checked:** `curl -fsSL https://elakyn.musubiresearch.com/install.sh | bash` now installs a single prebuilt binary, with no Bun, Node or git needed. Every download is checked against the release's `SHASUMS256.txt`, and a mismatch installs nothing. The new binary has to answer `--version` before it's used, the switch to it is atomic, and `--rollback` goes back. Builds cover macOS (arm64, x64), Linux (x64, arm64), musl, and CPUs without AVX2. The old clone-and-run path is still there as `--from-source`.
+- **`elakyn setup`:** a short first run with your name, a model provider (into your keychain), a fence check, and the agents it found. Run it again any time, and press Esc to skip.
+- **`elakyn doctor`:** checks the version, PATH, the fence (with a real escape test), keychain, provider keys, agents, `~/.elakyn` permissions and disk space. Each check gets ✓, ⚠ or ✗ with a one-line fix, and it exits 1 on ✗. Add `--json` for scripts.
+- **Fence first:** spools won't start without bubblewrap or Seatbelt, and Kin says why and what to do. `elakyn --unsafe` (one launch) or turning the sandbox off in your config lets them run unfenced. Strict mode always needs a fence.
+- **`elakyn spool add <opencode|claude|codex|grok|hermes>`:** shows that agent's official install command and runs it only after you say yes.
+- **`elakyn update [--channel stable|next]`** runs the same checked installer, and **`elakyn uninstall`** removes the programs and PATH lines, then asks before deleting your threads and the ledger.
+- Shell commands (`--version`, `doctor`, `setup` and the rest) no longer load the terminal UI, so they work over ssh, in CI, and where OpenTUI can't start.
+- `elakyn --help` lists everything. When OpenCode is missing, Kin now points to `elakyn spool add opencode`.
+
 ## v0.8.0 · 2026-12-03
 - **Dashboard:** pin threads with `ctrl+t` (they stay on top, marked ✦, and are saved per folder). Type `/` to search by name, title or last reply. Answer a thread that's waiting on you with `o`, `a` or `d` without opening it.
 - **Sidebar fits the terminal:** 22 columns when there's room, 18 when it's tight, and hidden under 96. It reflows when you resize, and long thread names truncate cleanly.

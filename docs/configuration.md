@@ -33,7 +33,15 @@
 ```sh
 elakyn auth login | list | switch | logout
 elakyn models
+elakyn setup [--non-interactive] [--name <you>]
+elakyn doctor [--json] [--no-escape-test]
+elakyn spool list | add <opencode|claude|codex|grok|hermes>
+elakyn update [--channel stable|next] [version] [--rollback]
+elakyn uninstall [--keep-data | --yes]
+elakyn --unsafe          # this launch only: spools may start where there's no OS sandbox
 ```
+
+See [install.md](install.md) for the installer and these commands.
 
 Keys are never accepted as arguments, so they never land in your shell history.
 
@@ -45,11 +53,12 @@ Keys are never accepted as arguments, so they never land in your shell history.
 | `ELAKYN_BASE_URL`, `ELAKYN_MODEL`, `ELAKYN_API_KEY` | local Ollama | A model without `/connect` |
 | `ELAKYN_MODELS` | | Seeds the model list, comma separated |
 | `ELAKYN_OPENCODE`, `ELAKYN_OPENCODE_MODEL` | `opencode` on PATH | The OpenCode binary and its model |
-| `ELAKYN_SANDBOX` | `workspace` | `workspace`, `read-only`, `strict` or `off` |
+| `ELAKYN_SANDBOX` | `workspace` | `workspace`, `read-only`, `strict` or `off`. Spools won't start unfenced unless this (or `/sandbox`) is `off`, or you launch with `--unsafe` |
 | `ELAKYN_SANDBOX_BACKEND` | auto | Force `bwrap`, `seatbelt` or `none` |
 | `ELAKYN_NETWORK` | on | `off` cuts spools off the network (Linux) |
 | `ELAKYN_KEYRING` | system | `file` stores keys in a 0600 file instead |
 | `ELAKYN_THEME` | `ink` | `ink` or `loom` |
+| `ELAKYN_RELEASE_URL` | GitHub Releases | Where the installer and `elakyn update` download from |
 | `ELAKYN_MOTION` | on | `off` stops every animation |
 
 A saved account beats an environment variable.
@@ -67,4 +76,7 @@ The folder is 0700, and each file is 0600.
 | `memory.json` | What Kin remembers |
 | `sessions/<folder>/<id>.jsonl` | Your threads |
 | `cache/models.json` | The models.dev catalog |
-| `tui.json` | Theme and sandbox mode |
+| `tui.json` | Theme, sandbox mode, your name and when setup last ran |
+| `install.json` | The installed version, channel and build |
+| `bin/elakyn`, `bin/elakyn.old` | Links to the current and previous version |
+| `versions/<version>/elakyn` | The installed binaries |

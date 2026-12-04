@@ -7,7 +7,8 @@ import { isAbsolute, resolve } from "node:path";
 import { sha, type CoreBridge, type Effect, type Item } from "../core.ts";
 import { clean, minimalEnv, redactSecrets, resolveBin } from "../safety.ts";
 import type { Gate } from "../gate.ts";
-import { wrap, type SandboxMode, type Wrapped } from "../sandbox.ts";
+import { detect, wrap, type SandboxMode, type Wrapped } from "../sandbox.ts";
+import { FenceError, fenceFirst } from "../fence.ts";
 import type { Brief, Spool, SpoolResult } from "../spool.ts";
 
 export interface AcpOptions {
@@ -16,7 +17,7 @@ export interface AcpOptions {
   /** Called with each event while it runs (for the TUI's tool rows). */
   onEvent?: (e: SpoolEvent) => void;
   /** The OS fence it runs in. Omitted means "workspace". State/readable are the harness's own folders. */
-  sandbox?: { mode?: SandboxMode; network?: boolean; state?: string[]; readable?: string[] };
+  sandbox?: { mode?: SandboxMode; network?: boolean; state?: string[]; readable?: string[]; /** --unsafe: run even when no OS sandbox exists */ unsafe?: boolean };
 }
 export type SpoolEvent = { t: "text"; text: string } | { t: "tool"; id: string; title: string; kind?: string; status?: string }
   | { t: "plan"; entries: { content: string; status: string }[] } | { t: "usage"; used: number; size: number; cost?: number }
@@ -40,6 +41,9 @@ export class AcpSpool implements Spool {
     const bin = resolveBin(this.o.command, this.o.cwd);
     // then the kernel fence around it and everything it starts (throws for strict mode on a machine with no sandbox)
     const sb = this.o.sandbox ?? {};
+    // fence-first: no sandbox (or sandbox off) means no start, unless you said so (--unsafe, or "off" in your config)
+    const d = detect(), verdict = fenceFirst({ spool: this.id, mode: sb.mode ?? "workspace", unsafe: sb.unsafe, backend: d.backend, detail: d.detail });
+    if (!verdict.ok) { this.o.core.journal("spool.refused", { spool: this.id, mode: sb.mode ?? "workspace", why: verdict.why }); throw new FenceError(verdict); }
     const f = this.fence = wrap(bin, this.o.args ?? ["acp"], { mode: sb.mode ?? "workspace", workspace: this.o.cwd, network: sb.network, state: sb.state, readable: sb.readable });
     this.o.core.journal("spool.sandbox", { spool: this.id, backend: f.backend, mode: f.mode, network: sb.network !== false, note: f.note });
     this.emit({ t: "sandbox", backend: f.backend, mode: f.mode, note: f.note });
@@ -51,7 +55,7 @@ export class AcpSpool implements Spool {
     this.p.stdin.on("error", () => {}); // a harness that dies mid-write must not crash Kin
     this.p.on("error", e => { for (const w of this.waiting.values()) w.reject(e); this.waiting.clear(); });
     const init = await this.call("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-      clientInfo: { name: "elakyn", title: "Elakyn", version: "0.6" } });
+      clientInfo: { name: "elakyn", title: "Elakyn", version: "0.9.0" } });
     this.version = init?.agentInfo?.version ?? "?";
     const s = await this.call("session/new", { cwd: this.o.cwd, mcpServers: [] });
     this.sessionId = s.sessionId;

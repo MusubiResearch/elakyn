@@ -11,7 +11,10 @@
     },
     "packages/tui": {
       "name": "@elakyn/tui",
-      "version": "0.1.0",
+      "version": "0.8.0",
+      "bin": {
+        "elakyn": "src/main.ts",
+      },
       "dependencies": {
         "@opentui/core": "^0.9.12",
       },

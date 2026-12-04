@@ -75,7 +75,7 @@ for (const d of readdirSync(sdir)) { assert.equal(statSync(join(sdir, d)).mode &
 
 // 11. a harness can't slip an unmapped action through, or paint the terminal
 const asked: string[] = [];
-const s = new AcpSpool({ id: "fake", command: process.execPath, args: [new URL("./fake-acp.mjs", import.meta.url).pathname], cwd: ws, core: new DevCore(ws), gate: new Gate(new DevCore(ws), { async ask(e: any) { asked.push(e.cmd); return "deny"; } }) });
+const s = new AcpSpool({ id: "fake", command: process.execPath, args: [new URL("./fake-acp.mjs", import.meta.url).pathname], sandbox: { unsafe: true }, cwd: ws, core: new DevCore(ws), gate: new Gate(new DevCore(ws), { async ask(e: any) { asked.push(e.cmd); return "deny"; } }) });
 await s.start(); await s.brief({ mission: "m", thread: "t", goal: "odd", context: "" }); let text = ""; for await (const x of s.run()) text += x;
 assert.equal(asked.length, 2, "both unknown kind and path-less edit were asked"); assert.ok(asked[0].includes("other") && asked[1].includes("edit"));
 assert.ok(text.startsWith("a=reject b=reject") && !/[\x1b\u202e]/.test(text), "escape sequences stripped");

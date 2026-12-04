@@ -5,7 +5,7 @@
 <p align="center">
   <a href="docs/architecture.md"><img src="https://img.shields.io/badge/Docs-architecture%20%C2%B7%20config%20%C2%B7%20security-D8432F?style=for-the-badge" alt="Docs"></a>
   <a href="https://github.com/MusubiResearch/elakyn/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/MusubiResearch/elakyn/ci.yml?style=for-the-badge&label=CI" alt="CI"></a>
-  <a href="https://github.com/MusubiResearch/elakyn/releases"><img src="https://img.shields.io/badge/Release-v0.8.0%20preview-ECE9E3?style=for-the-badge" alt="Release"></a>
+  <a href="https://github.com/MusubiResearch/elakyn/releases"><img src="https://img.shields.io/badge/Release-v0.9.0%20preview-ECE9E3?style=for-the-badge" alt="Release"></a>
   <a href="https://research.vektraindustries.com"><img src="https://img.shields.io/badge/Built%20by-Musubi%20Research-10132B?style=for-the-badge" alt="Built by Musubi Research"></a>
 </p>
 
@@ -15,7 +15,7 @@ Use any model you want: 300+ providers from [models.dev](https://models.dev), yo
 
 <table>
 <tr><td><b>Agents as spools</b></td><td>Run full coding agents headless over the <a href="https://agentclientprotocol.com">Agent Client Protocol</a>. OpenCode is live, Hermes is next, and every spool answers to the same Gate.</td></tr>
-<tr><td><b>Fenced by default</b></td><td>Each spool runs inside bubblewrap (Linux) or Seatbelt (macOS). Your keys, SSH folder and <code>~/.elakyn</code> are hidden, and <code>.git/hooks</code> is read-only.</td></tr>
+<tr><td><b>Fenced first</b></td><td>Each spool runs inside bubblewrap (Linux) or Seatbelt (macOS), and won't start without one unless you say so. Your keys, SSH folder and <code>~/.elakyn</code> are hidden, and <code>.git/hooks</code> is read-only.</td></tr>
 <tr><td><b>Asked, not assumed</b></td><td>Commands, edits and network use go through Kin's Gate, with the exact command or diff on the card. "Always" is offered only for plain commands, one project at a time.</td></tr>
 <tr><td><b>One memory</b></td><td>Intake is automatic and tagged by spool, and contradictions come to you. Dream and Reflect tidy it while you're away. They never interrupt, send or spend.</td></tr>
 <tr><td><b>A real terminal app</b></td><td>Multiline composer, <code>/</code> and <code>@</code> menus, streaming markdown, inline diffs, approval cards, a plan strip, and esc to stop.</td></tr>
@@ -25,7 +25,7 @@ Use any model you want: 300+ providers from [models.dev](https://models.dev), yo
 
 <p align="center"><img src="docs/img/working.png" alt="Kin working in the Elakyn terminal" width="90%"></p>
 
-> **Status: v0.8 preview.** It works end to end with OpenCode on Linux. Expect rough edges and breaking changes.
+> **Status: v0.9 "Threaded" preview.** It installs as one checked binary and works end to end with OpenCode on Linux. Expect rough edges and breaking changes.
 
 ---
 
@@ -34,10 +34,10 @@ Use any model you want: 300+ providers from [models.dev](https://models.dev), yo
 ### Linux, macOS, WSL2
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/MusubiResearch/elakyn/main/scripts/install.sh | bash
+curl -fsSL https://elakyn.musubiresearch.com/install.sh | bash
 ```
 
-The installer clones Elakyn, installs [Bun](https://bun.sh) if it's missing, and puts `elakyn` in `~/.local/bin`. On Linux, install `bubblewrap` so spools run fenced. For the OpenCode spool, put `opencode` on your PATH.
+The installer picks the build for your machine, checks its SHA-256 against the release's `SHASUMS256.txt`, and installs it to `~/.elakyn`. It needs no Bun, Node or git. It adds `~/.elakyn/bin` to your PATH, offers to install `bubblewrap` on Linux (one y/N, never silent), then runs `elakyn setup`. Pin a version with `bash -s 0.9.0`, or see **[docs/install.md](docs/install.md)** for every option.
 
 ### From source
 
@@ -59,12 +59,16 @@ elakyn --resume         # pick a saved thread
 elakyn dashboard        # every thread at a glance
 elakyn auth login       # connect a model provider
 elakyn models           # list the models you can use
+elakyn setup            # name, provider, fence and agents, again any time
+elakyn doctor           # is everything healthy? (--json for scripts)
+elakyn spool add opencode   # install an agent with its own installer, after you say yes
+elakyn update           # newest on your channel (stable or next)
 elakyn --help           # everything else
 ```
 
 Inside, `/connect` adds a provider, `/opencode` starts the OpenCode spool, `/sandbox` shows or changes the fence, and `ctrl+p` opens everything else.
 
-📖 **[Configuration →](docs/configuration.md)** · **[Architecture →](docs/architecture.md)** · **[Security model →](docs/security-model.md)** · **[Roadmap →](docs/roadmap.md)**
+📖 **[Install →](docs/install.md)** · **[Configuration →](docs/configuration.md)** · **[Architecture →](docs/architecture.md)** · **[Security model →](docs/security-model.md)** · **[Roadmap →](docs/roadmap.md)**
 
 <p align="center"><img src="docs/img/dashboard.png" alt="The thread dashboard" width="45%"> <img src="docs/img/home.png" alt="First launch" width="45%"></p>
 

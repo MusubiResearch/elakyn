@@ -2,7 +2,7 @@ import assert from "node:assert"; import { DevCore } from "../src/core.ts"; impo
 const core = new DevCore("/ws"); const asked: string[] = []; let answer: "once" | "deny" = "once";
 const gate = new Gate(core, { async ask(e) { asked.push(JSON.stringify(e)); return answer; } });
 const events: string[] = [];
-const s = new AcpSpool({ id: "fake", command: process.execPath, args: [new URL("./fake-acp.mjs", import.meta.url).pathname], cwd: "/tmp", core, gate, model: "fake/b", onEvent: e => events.push(e.t) });
+const s = new AcpSpool({ id: "fake", command: process.execPath, args: [new URL("./fake-acp.mjs", import.meta.url).pathname], sandbox: { unsafe: true }, cwd: "/tmp", core, gate, model: "fake/b", onEvent: e => events.push(e.t) });
 await s.start(); assert.equal(s.version, "9.9"); assert.deepEqual(s.models, ["fake/a", "fake/b"]);
 await s.brief({ mission: "m", thread: "main", goal: "fix the test", context: "ctx" });
 let text = ""; for await (const t of s.run()) text += t;

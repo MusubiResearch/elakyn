@@ -5,6 +5,7 @@
 - `packages/tui`: the terminal app (Bun 1.3+, OpenTUI). Tests: `cd packages/tui && bun test`.
 - `crates/elakyn-core`: the Rust skeleton. `cargo test`.
 - `npm test` at the root runs both TypeScript suites.
+- `scripts/install.sh` is the public installer (tested in `packages/tui/test/v09-install.test.ts`). `scripts/build-release.sh` builds the release binaries into `dist/`.
 
 ## Rules
 - Run the tests before you say a change is done. The sandbox suite needs `bwrap` on Linux.
