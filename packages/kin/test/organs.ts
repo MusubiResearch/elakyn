@@ -40,7 +40,9 @@ assert.deepEqual(HERMES_DEFAULT_TOOLS, ["read_file", "search_files", "write_file
 { const p = HERMES_TOOLS.terminal.plan({ command: "echo hi", background: true, pty: true, notify: "x", heartbeat: 5, persist_on_release: true, timeout: 9999 }, "/ws");
   assert.deepEqual(p.effects, [{ t: "exec", cmd: "echo hi" }]); assert.deepEqual(p.args, { command: "echo hi", timeout: 600 }, "background, pty and friends never reach Hermes"); }
 { const p = HERMES_TOOLS.terminal.plan({ command: "ls", workdir: "/etc" }, "/ws"); assert.deepEqual(p.effects, [{ t: "exec", cmd: "ls" }, { t: "read", path: "/etc" }]); }
-{ const p = HERMES_TOOLS.web_extract.plan({ urls: ["https://a.io/x", "http://b.io"] }, "/ws"); assert.deepEqual(p.effects.map(e => (e as any).url), ["https://a.io/x", "http://b.io"]); }
+// with no provider chosen, web tools refuse (nothing is gated as a placeholder host); organs/web.ts plans them when one is
+assert.throws(() => HERMES_TOOLS.web_search.plan({ query: "x" }, "/ws"), /no web search provider/);
+assert.throws(() => HERMES_TOOLS.web_extract.plan({ urls: ["https://a.io/x"] }, "/ws"), /no web provider/);
 assert.throws(() => HERMES_TOOLS.web_extract.plan({ urls: ["file:///etc/passwd"] }, "/ws"), /not a web address/);
 assert.throws(() => HERMES_TOOLS.terminal.plan({}, "/ws"), /command is missing/);
 { const p = HERMES_TOOLS.vision_analyze.plan({ image_url: "shot.png", question: "?" }, "/ws"); assert.deepEqual(p.effects, [{ t: "read", path: "/ws/shot.png" }]); }

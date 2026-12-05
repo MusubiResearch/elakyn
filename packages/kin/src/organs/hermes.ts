@@ -15,6 +15,7 @@ import { FenceError, fenceFirst } from "../fence.ts";
 import { minimalEnv, resolveBin } from "../safety.ts";
 import { detect, harnessState, modeFrom, wrap, type SandboxMode, type Wrapped } from "../sandbox.ts";
 import type { CallPlan, Capability, Organ, OrganHealth, OrganTool, ToolOutput } from "./organ.ts";
+import type { WebAccess } from "./web.ts";
 
 export const HERMES_HOST = fileURLToPath(new URL("../../organs/hermes_host.py", import.meta.url));
 
@@ -36,17 +37,18 @@ export const HERMES_TOOLS: Record<string, Spec> = {
       const r = relative(cwd, w); if (r.startsWith("..") || isAbsolute(r)) effects.push({ t: "read", path: w }); }
     if (typeof a.timeout === "number") args.timeout = Math.max(1, Math.min(600, Math.floor(a.timeout)));
     return { args, effects }; } }, // background, pty, notify, heartbeat and persist_on_release never reach Hermes
-  web_search: { capability: "web", plan(a) { // the search provider is Hermes's choice, so one host stands for all of them
-    const q = str(a.query, "query"); return { args: { ...a, query: q }, effects: [{ t: "network", url: "https://web-search.invalid/" }] }; } },
+  // Web tools run only when Kin has chosen a provider (organs/web.ts): then the plan is WebAccess.plan, which gates the
+  // provider's real host and every page. With no provider chosen they refuse, so nothing is ever gated as a placeholder.
+  web_search: { capability: "web", plan() { throw new Error("no web search provider is chosen"); } },
   web_extract: { capability: "web", plan(a) {
     if (!Array.isArray(a.urls) || !a.urls.length) throw new Error("urls is missing");
-    const effects: Effect[] = a.urls.map(u => { const s = String(u); if (!/^https?:\/\//i.test(s)) throw new Error(`not a web address: ${s.slice(0, 80)}`); return { t: "network", url: s }; });
-    return { args: a, effects }; } },
+    for (const u of a.urls) if (!/^https?:\/\//i.test(String(u))) throw new Error(`not a web address: ${String(u).slice(0, 80)}`);
+    throw new Error("no web provider is chosen"); } },
   vision_analyze: { capability: "media", plan(a, cwd) {
     const u = str(a.image_url, "image_url"); if (/^https?:\/\//i.test(u)) return { args: a, effects: [{ t: "network", url: u }] };
     const p = abs(u.replace(/^file:\/\//, ""), cwd); return { args: { ...a, image_url: p }, effects: [{ t: "read", path: p }] }; } },
 };
-/** On by default: files and the shell. Web and vision need keys and network, which Kin hands over in Sprint 2. */
+/** On by default: files and the shell. Web is added when Kin has a provider (options.web); vision stays off. */
 export const HERMES_DEFAULT_TOOLS = ["read_file", "search_files", "write_file", "patch", "terminal"];
 
 /** The Python that Hermes is installed in: ELAKYN_HERMES_PYTHON, else the one named by the `hermes` command's #! line. */
@@ -69,6 +71,9 @@ export interface HermesOrganOptions {
   /** Where the organ keeps its own state (HERMES_HOME). Never the user's ~/.hermes. */
   state?: string;
   startTimeoutMs?: number; callTimeoutMs?: number;
+  /** Kin's web access. When given, the organ offers web_search (and web_extract if the provider reads pages); every
+   *  request goes through Kin's relay, so the organ still has no network and never sees a key. */
+  web?: WebAccess;
 }
 
 type Pending = { resolve(v: any): void; reject(e: Error): void; timer?: ReturnType<typeof setTimeout> };
@@ -84,7 +89,8 @@ export class HermesOrgan implements Organ {
 
   async start() {
     if (this.p) return;
-    const cwd = this.o.cwd, wanted = (this.o.tools ?? HERMES_DEFAULT_TOOLS).filter(t => t in HERMES_TOOLS);
+    const cwd = this.o.cwd, web = this.o.web;
+    const wanted = [...new Set([...(this.o.tools ?? HERMES_DEFAULT_TOOLS), ...(web ? web.tools() : [])])].filter(t => t in HERMES_TOOLS && (!t.startsWith("web_") || web?.tools().includes(t as any)));
     if (!existsSync(HERMES_HOST)) throw new Error("the Hermes organ host is missing from this install");
     const py = this.o.python ?? findHermesPython(cwd);
     // the interpreter must not live in (or be swappable from) the project; keep the venv path itself, since a venv's
@@ -99,12 +105,12 @@ export class HermesOrgan implements Organ {
     mkdirSync(state, { recursive: true, mode: 0o700 });
     const venv = dirname(dirname(resolve(pyAbs))), real = dirname(dirname(resolveBin(pyAbs, cwd)));
     const readable = [venv, real, dirname(HERMES_HOST), ...(this.o.hermesSrc ? [this.o.hermesSrc] : [])];
-    // network is off unless asked for: files and the shell don't need it, and web tools wait for Sprint 2's keys
+    // network is off unless asked for: files and the shell need none, and web tools go through Kin's relay (organs/web.ts)
     const f = this.fence = wrap(pyAbs, ["-I", "-B", HERMES_HOST], // -I: no PYTHON* variables, no user site, no project folder on sys.path
       { mode, workspace: cwd, network: sb.network ?? false, state: [state], readable });
     this.o.core.journal("organ.sandbox", { organ: this.id, backend: f.backend, mode: f.mode, network: sb.network ?? false, note: f.note });
     const env = minimalEnv({ HERMES_HOME: state, TERMINAL_ENV: "local", TERMINAL_CWD: cwd, ELAKYN_ORGAN_TOOLS: wanted.join(","),
-      PYTHONDONTWRITEBYTECODE: "1", PYTHONUNBUFFERED: "1", ...(this.o.hermesSrc ? { ELAKYN_HERMES_SRC: this.o.hermesSrc } : {}), ...f.env });
+      PYTHONDONTWRITEBYTECODE: "1", PYTHONUNBUFFERED: "1", ...(web ? { ELAKYN_WEB_PROVIDER: web.provider.id } : {}), ...(this.o.hermesSrc ? { ELAKYN_HERMES_SRC: this.o.hermesSrc } : {}), ...f.env });
     this.p = spawn(f.bin, f.args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
     this.exited = undefined;
     this.p.stdout.setEncoding("utf8"); this.p.stdout.on("data", (s: string) => this.read(s));
@@ -117,17 +123,23 @@ export class HermesOrgan implements Organ {
     this.version = String(init?.version ?? "?");
     this.defs = (init?.tools ?? []).filter((t: any) => t?.name in HERMES_TOOLS && wanted.includes(t.name)); // nothing Kin has no plan for
     this.missing = init?.missing ?? {};
-    this.o.core.journal("organ.start", { organ: this.id, version: this.version, tools: this.defs.map(t => t.name), missing: Object.keys(this.missing) });
+    this.o.core.journal("organ.start", { organ: this.id, version: this.version, tools: this.defs.map(t => t.name), missing: Object.keys(this.missing), web: web?.provider.id ?? null });
   }
 
   async list_tools(): Promise<OrganTool[]> {
-    return this.defs.map(d => ({ name: d.name, description: d.description, parameters: d.parameters, ...HERMES_TOOLS[d.name] }));
+    const web = this.o.web;
+    return this.defs.map(d => ({ name: d.name, description: d.description, parameters: d.parameters, ...HERMES_TOOLS[d.name],
+      ...(web && d.name.startsWith("web_") ? { plan: (a: Record<string, unknown>) => web.plan(d.name, a) } : {}) }));
   }
 
   async call_tool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolOutput> {
     if (!this.defs.some(d => d.name === name)) return { ok: false, text: `no tool named ${name}` };
-    const r = await this.rpc("tools/call", { name, arguments: args }, this.o.callTimeoutMs ?? 660_000, signal);
-    return { ok: !r?.isError, text: typeof r?.content === "string" ? r.content : JSON.stringify(r?.content ?? "") };
+    const web = this.o.web, isWeb = name === "web_search" || name === "web_extract";
+    const nonce = web && isWeb ? web.begin(name, args) : undefined; // the relay answers only during this call
+    try {
+      const r = await this.rpc("tools/call", { name, arguments: args, ...(nonce ? { relay: nonce } : {}) }, this.o.callTimeoutMs ?? 660_000, signal);
+      return { ok: !r?.isError, text: typeof r?.content === "string" ? r.content : JSON.stringify(r?.content ?? "") };
+    } finally { if (nonce) web!.end(nonce); }
   }
 
   async health(): Promise<OrganHealth> {
@@ -158,11 +170,18 @@ export class HermesOrgan implements Organ {
       this.waiting.set(id, w);
     });
   }
+  /** The only thing a host may ask Kin: to make one web request for a web call she opened. */
+  private async answer(m: any) {
+    const reply = (body: object) => { try { this.p?.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, ...body }) + "\n"); } catch {} };
+    if (m.method !== "relay/fetch" || !this.o.web) return reply({ error: { code: -32601, message: "Kin doesn't answer that" } });
+    try { reply({ result: await this.o.web.relay(m.params ?? {}) }); } catch (e: any) { reply({ error: { code: -32000, message: String(e?.message ?? e).slice(0, 200) } }); }
+  }
   private read(s: string) {
     this.buf += s; let i;
     if (this.buf.length > 16_000_000) { this.err = "a message over 16 MB"; this.p?.kill("SIGKILL"); this.buf = ""; return; }
     while ((i = this.buf.indexOf("\n")) >= 0) { const line = this.buf.slice(0, i).trim(); this.buf = this.buf.slice(i + 1); if (!line) continue;
       let m: any; try { m = JSON.parse(line); } catch { continue; }
+      if (typeof m.method === "string") { this.answer(m); continue; } // the host asking Kin something (only relay/fetch)
       const w = m.id !== undefined ? this.waiting.get(m.id) : undefined; if (!w) continue; this.waiting.delete(m.id); clearTimeout(w.timer);
       m.error ? w.reject(new Error(String(m.error.message ?? "error"))) : w.resolve(m.result); }
   }

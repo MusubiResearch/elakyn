@@ -8,7 +8,8 @@ MCP, and serves those tools as plain functions over newline-delimited JSON-RPC 2
 It does no thinking and makes no decisions. Kin runs it inside her fence (bubblewrap or Seatbelt) and
 passes every call through her Gate *before* it gets here, so this file never asks anyone anything.
 
-Methods: initialize, tools/list, tools/call {name, arguments}, health, shutdown.
+Methods: initialize, tools/list, tools/call {name, arguments, relay?}, health, shutdown.
+It may ask Kin one thing back: relay/fetch, for a web tool's request to its provider (see Relay).
 
 Written fresh for Elakyn; it calls Hermes's public registry API and copies no Hermes code.
 """
@@ -16,9 +17,12 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import sys
+import threading
 import time
 import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PROTOCOL = 1
 
@@ -41,6 +45,18 @@ STRIP: dict[str, tuple[str, ...]] = {
 }
 TASK_ID = "elakyn-organ"
 
+# Web tools reach their provider only through Kin. The host never has a key and the fence has no network: Kin picks the
+# provider (ELAKYN_WEB_PROVIDER), the host points Hermes at a relay on its own loopback, and each request the relay
+# gets goes to Kin over this same stdio wire ("relay/fetch"). Kin checks it, adds the key on her side, makes the real
+# request and hands back the answer. The relay only answers during a web call Kin opened (its one-time path prefix).
+# The key variable Hermes sees is a placeholder so it takes its keyed path; it is not a secret and the relay drops it.
+WEB_ENV = {
+    "tavily": {"url": "TAVILY_BASE_URL", "key": "TAVILY_API_KEY"},
+    "searxng": {"url": "SEARXNG_URL"},
+}
+KEY_PLACEHOLDER = "held-by-kin"
+MAX_RELAY_BODY = 1_000_000
+
 
 def _rpc_stream():
     """Keep the real stdout for JSON-RPC and send every other write to fd 1 (Hermes logging, a stray print,
@@ -51,6 +67,118 @@ def _rpc_stream():
     return out
 
 
+class Wire:
+    """JSON-RPC both ways on one pipe: Kin's requests in, our answers out, and our own requests to Kin (relay)."""
+
+    def __init__(self, out):
+        self.out = out
+        self.lock = threading.Lock()
+        self.inbox: "queue.Queue[dict | None]" = queue.Queue()
+        self.waiting: dict[str, tuple[threading.Event, list]] = {}
+        self.seq = 0
+
+    def send(self, obj) -> None:
+        with self.lock:
+            self.out.write(json.dumps(obj, ensure_ascii=False) + "\n")
+            self.out.flush()
+
+    def reader(self) -> None:
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                m = json.loads(line)
+            except ValueError:
+                self.send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
+                continue
+            if "method" not in m and str(m.get("id", "")).startswith("h"):  # Kin answering one of our requests
+                slot = self.waiting.pop(str(m["id"]), None)
+                if slot:
+                    slot[1].append(m)
+                    slot[0].set()
+                continue
+            self.inbox.put(m)
+        self.inbox.put(None)
+        for ev, _ in list(self.waiting.values()):
+            ev.set()
+
+    def ask_kin(self, method: str, params: dict, timeout: float = 120.0) -> dict:
+        with self.lock:
+            self.seq += 1
+            mid = f"h{self.seq}"
+        ev, box = threading.Event(), []
+        self.waiting[mid] = (ev, box)
+        self.send({"jsonrpc": "2.0", "id": mid, "method": method, "params": params})
+        if not ev.wait(timeout) or not box:
+            self.waiting.pop(mid, None)
+            raise TimeoutError("Kin didn't answer the relay")
+        m = box[0]
+        if "error" in m:
+            raise RuntimeError(str(m["error"].get("message", "relay refused")))
+        return m.get("result") or {}
+
+
+class Relay:
+    """A loopback HTTP endpoint inside the fence. It forwards to Kin and holds no key."""
+
+    def __init__(self, wire: Wire, provider: str):
+        self.wire, self.provider, self.nonce = wire, provider, None
+        relay = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):  # never on stdout, and nothing worth logging
+                pass
+
+            def _go(self):
+                # proxy-form requests (http://host/..., CONNECT) are refused: this is not a way out of the fence
+                if self.command == "CONNECT" or not self.path.startswith("/"):
+                    return self._reply(403, "text/plain", b"not a proxy")
+                nonce = relay.nonce
+                parts = self.path.split("/", 2)
+                if not nonce or len(parts) < 2 or parts[1] != nonce:
+                    return self._reply(403, "text/plain", b"no web call in flight")
+                rest = "/" + (parts[2] if len(parts) > 2 else "")
+                path, _, query = rest.partition("?")
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > MAX_RELAY_BODY:
+                    return self._reply(413, "text/plain", b"too large")
+                body = self.rfile.read(n).decode("utf-8", "replace") if n else ""
+                try:
+                    r = relay.wire.ask_kin("relay/fetch", {"nonce": nonce, "provider": relay.provider, "method": self.command,
+                                                           "path": path, "query": query, "body": body,
+                                                           "content_type": self.headers.get("Content-Type", "")})
+                except Exception as e:
+                    return self._reply(502, "text/plain", str(e).encode()[:300])
+                self._reply(int(r.get("status", 502)), str(r.get("content_type") or "application/json"), str(r.get("body", "")).encode())
+
+            def _reply(self, status: int, ctype: str, data: bytes):
+                self.send_response(status)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_GET = do_POST = do_CONNECT = _go
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        env = WEB_ENV[provider]
+        self._url_var = env["url"]
+        self.point(None)
+        if env.get("key"):
+            os.environ[env["key"]] = KEY_PLACEHOLDER
+        # Hermes's own URL guard resolves names before a fetch; in a fence with no network every name fails, so it is
+        # told a proxy is set (this relay, which refuses proxy requests). Kin checks every URL on her side instead.
+        os.environ["HTTPS_PROXY"] = f"http://127.0.0.1:{self.port}"
+        os.environ["NO_PROXY"] = "127.0.0.1,localhost"
+
+    def point(self, nonce):
+        self.nonce = nonce
+        os.environ[self._url_var] = f"http://127.0.0.1:{self.port}/{nonce or 'closed'}"
+
+
 class Host:
     def __init__(self, wanted: list[str]):
         self.wanted = [t for t in wanted if t in KEEP]
@@ -58,6 +186,7 @@ class Host:
         self.version = "?"
         self.import_errors: dict[str, str] = {}
         self.started = time.time()
+        self.relay = None
 
     def load(self) -> None:
         import importlib
@@ -105,7 +234,18 @@ class Host:
             why[t] = self.import_errors.get(mod) or ("not in this Hermes" if not (self.registry and self.registry.get_entry(t)) else "its requirements aren't met here (a key or a program)")
         return why
 
-    def call(self, name: str, args: dict) -> dict:
+    def call(self, name: str, args: dict, relay_nonce=None) -> dict:
+        if relay_nonce is not None and self.relay is None:
+            return {"isError": True, "content": "web tools aren't set up"}
+        if self.relay is not None:
+            self.relay.point(relay_nonce if name in ("web_search", "web_extract") else None)
+        try:
+            return self._call(name, args)
+        finally:
+            if self.relay is not None:
+                self.relay.point(None)
+
+    def _call(self, name: str, args: dict) -> dict:
         if name not in {d["name"] for d in self.definitions()}:
             return {"isError": True, "content": f"no tool named {name} here"}
         if not isinstance(args, dict):
@@ -134,10 +274,11 @@ class Host:
         if method == "tools/list":
             return {"tools": self.definitions()}
         if method == "tools/call":
-            return self.call(str(params.get("name", "")), params.get("arguments") or {})
+            return self.call(str(params.get("name", "")), params.get("arguments") or {}, params.get("relay"))
         if method == "health":
             defs = self.definitions()
-            return {"ok": bool(defs), "version": self.version, "tools": [d["name"] for d in defs], "missing": self.missing(), "uptime": round(time.time() - self.started, 1)}
+            return {"ok": bool(defs), "version": self.version, "tools": [d["name"] for d in defs], "missing": self.missing(), "uptime": round(time.time() - self.started, 1),
+                    "web": self.relay.provider if self.relay else None}
         if method == "shutdown":
             return {"ok": True}
         raise LookupError(f"unknown method {method}")
@@ -149,32 +290,28 @@ def main() -> int:
     src = os.environ.get("ELAKYN_HERMES_SRC")
     if src and src not in sys.path:
         sys.path.insert(0, src)
+    wire = Wire(out)
     host = Host(wanted)
+    web = os.environ.get("ELAKYN_WEB_PROVIDER", "")
+    if web in WEB_ENV and any(t in wanted for t in ("web_search", "web_extract")):
+        host.relay = Relay(wire, web)  # before the tools load, so Hermes sees the relay as its provider
     host.load()
+    threading.Thread(target=wire.reader, daemon=True).start()
 
-    def send(obj):
-        out.write(json.dumps(obj, ensure_ascii=False) + "\n")
-        out.flush()
-
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            m = json.loads(line)
-        except ValueError:
-            send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
-            continue
+    while True:
+        m = wire.inbox.get()
+        if m is None:
+            break
         mid = m.get("id")
         try:
             result = host.handle(m)
             if mid is not None:
-                send({"jsonrpc": "2.0", "id": mid, "result": result})
+                wire.send({"jsonrpc": "2.0", "id": mid, "result": result})
         except LookupError as e:
-            send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": str(e)}})
+            wire.send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": str(e)}})
         except Exception as e:
             traceback.print_exc(file=sys.stderr)
-            send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": f"{type(e).__name__}: {e}"[:500]}})
+            wire.send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": f"{type(e).__name__}: {e}"[:500]}})
         if m.get("method") == "shutdown":
             break
     return 0

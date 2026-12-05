@@ -10,8 +10,16 @@ Hermes Agent (https://github.com/NousResearch/hermes-agent)
   terminal tools. Hermes is not bundled or vendored here; the host is original code that uses its public
   registry API (tools.registry.registry, dispatch, get_definitions).
 
+Tavily and SearXNG
+  Kin's web access (packages/kin/src/organs/web.ts) speaks their public HTTP APIs, and points Hermes's existing
+  TAVILY_BASE_URL / SEARXNG_URL settings at Kin's relay. No code copied.
+
+Anthropic Messages API and the OpenAI chat completions API
+  packages/kin/src/brain/ implements both wire formats from their public documentation. No code copied.
+
 OpenCode (https://opencode.ai)
-  MIT License. Driven as a spool over the Agent Client Protocol; no code copied.
+  MIT License. Kin's OpenCode spool (packages/kin/src/spools/opencode.ts) speaks the Agent Client Protocol; the
+  terminal app doesn't drive it at present. No code copied.
 
 Agent Client Protocol (https://agentclientprotocol.com)
   Apache License 2.0. Elakyn implements the protocol; no code copied.

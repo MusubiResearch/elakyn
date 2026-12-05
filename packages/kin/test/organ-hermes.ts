@@ -73,6 +73,19 @@ try {
   for (const t of ["memory", "delegate_task", "execute_code", "browser_exec", "cronjob_manage", "session_search"]) {
     const r = await reg.call(t, {}); assert.equal(r.unavailable, true, t); }
 
+  // a cancelled call takes the host down with it: the command never finishes, and the organ is down (weaker, not broken)
+  answers.push("once"); const stop = new AbortController(); setTimeout(() => stop.abort(), 1500);
+  { const r = await reg.call("terminal", { command: "sleep 4 && touch late.txt" }, { signal: stop.signal }); assert.equal(r.ok, false); assert.equal(r.unavailable, true, r.text); }
+  assert.deepEqual(reg.tools(), [], "its tools dropped out"); assert.match(reg.weaker()[0]?.why ?? "", /stopped/);
+  await new Promise(r => setTimeout(r, 4500)); assert.ok(!existsSync(join(ws, "late.txt")), "the cancelled command never finished");
+  // a call that hangs past its timeout does the same
+  { const core2 = new DevCore(ws); const g2 = new Gate(core2, { async ask() { return "once"; } });
+    const o2 = new HermesOrgan({ cwd: ws, core: core2, python, state, sandbox: { mode: "workspace" }, hermesSrc: process.env.ELAKYN_HERMES_SRC, callTimeoutMs: 1500 });
+    const r2 = new OrganRegistry({ core: core2, gate: g2, cwd: ws }); r2.add(o2); await r2.start(); assert.ok((await r2.health()).hermes.ok);
+    const r = await r2.call("terminal", { command: "sleep 4 && touch late2.txt" }); assert.equal(r.unavailable, true, r.text);
+    assert.match(r2.weaker()[0]?.why ?? "", /didn't answer tools\/call/); await new Promise(res => setTimeout(res, 4000));
+    assert.ok(!existsSync(join(ws, "late2.txt")), "the timed-out command never finished"); await r2.stop(); }
+
   const calls = core.read().filter(e => e.kind === "organ.call"); assert.ok(calls.length >= 8); assert.ok(calls.every(e => (e.body as any).fenced === true));
   assert.ok(core.verifyJournal());
   await reg.stop();

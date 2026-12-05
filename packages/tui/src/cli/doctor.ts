@@ -1,9 +1,13 @@
 // elakyn doctor: is this install healthy? Each check is ✓, ⚠ or ✗ with one line on how to fix it. Exits 1 on any ✗.
-// Offline: it reads files, looks at PATH, runs the agents' --version and a fenced escape test. Nothing leaves the machine.
+// The install checks are offline: they read files, look at PATH, run the agents' --version and a fenced escape test.
+// The abilities panel on top (what Kin can do, from live checks) starts her tools the way the app does and pings the
+// brain's host; --offline skips that ping, so nothing leaves the machine. --details adds which part provides each ability.
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, statfsSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
-import { defaultHome, defaultKeyring, detectSandbox, modeFrom, escapeTest, fenceFix, Catalog, type SandboxMode } from "../../../kin/src/index.ts";
+import { defaultHome, defaultKeyring, detectSandbox, modeFrom, escapeTest, fenceFix, Catalog, type SandboxMode,
+  Accounts, DevCore, Gate, ModelLoop, abilities, underneath, loadWebChoice, webKeyId, type AbilityRow } from "../../../kin/src/index.ts";
+import { Body } from "../body.ts";
 import { VERSION, TARGET } from "../version.ts";
 import { findAgents } from "./agents.ts";
 import { loadInstall, loadPrefs } from "./prefs.ts";
@@ -11,7 +15,7 @@ import { c, mark } from "./term.ts";
 
 export type Status = "ok" | "warn" | "fail";
 export interface Check { id: string; status: Status; title: string; detail: string; fix?: string; data?: unknown }
-export interface Report { version: string; channel: string; target: string; ok: boolean; checks: Check[] }
+export interface Report { version: string; channel: string; target: string; ok: boolean; checks: Check[]; abilities?: AbilityRow[]; underneath?: string[] }
 export interface DoctorOptions { home?: string; env?: NodeJS.ProcessEnv; cwd?: string; escape?: boolean }
 
 const tilde = (p: string, env: NodeJS.ProcessEnv) => { const h = env.HOME ?? homedir(); return h && p.startsWith(h + "/") ? "~" + p.slice(h.length) : p; };
@@ -97,7 +101,22 @@ export function doctor(o: DoctorOptions = {}): Report {
   return { version: VERSION, channel, target: TARGET, ok: !checks.some(x => x.status === "fail"), checks };
 }
 
-export function printReport(r: Report): void {
+const paint = { ok: mark.ok, warn: mark.warn, down: mark.fail };
+export function printAbilities(rows: AbilityRow[], under?: string[], details = false): void {
+  console.log(`${c.madder("◆")} ${c.bold("What Kin can do")}`);
+  const w = Math.max(...rows.map(x => x.title.length)) + 1;
+  for (const x of rows) {
+    console.log(`  ${paint[x.status]()} ${x.title.padEnd(w)} ${x.line}`);
+    if (x.fix && x.status !== "ok") console.log(`  ${" ".repeat(w + 3)}${c.dim("→ " + x.fix)}`);
+    if (details && x.via) console.log(`  ${" ".repeat(w + 3)}${c.dim("via " + x.via)}`);
+  }
+  if (details && under?.length) { console.log(c.dim("  Underneath, Kin is one assistant driving open-source parts as her own tools:")); for (const l of under) console.log(c.dim(`    ${l}`)); }
+  else console.log(c.dim("  elakyn doctor --details shows what each one runs on."));
+  console.log("");
+}
+
+export function printReport(r: Report, details = false): void {
+  if (r.abilities) printAbilities(r.abilities, r.underneath, details);
   console.log(`${c.madder("◆")} ${c.bold("Elakyn doctor")}`);
   for (const x of r.checks) {
     console.log(`  ${mark[x.status]()} ${x.title.padEnd(11)} ${x.detail}`);
@@ -107,8 +126,45 @@ export function printReport(r: Report): void {
   console.log(`${c.madder("◆")} ${f ? `${f} problem${f > 1 ? "s" : ""} to fix${w ? `, ${w} to look at` : ""}.` : w ? `Healthy, with ${w} thing${w > 1 ? "s" : ""} to look at.` : "All good."}`);
 }
 
+/** The abilities panel, from live checks: her tools started as the app starts them (then stopped), the brain pinged
+ *  (unless offline), the sandbox detected, the journal verified without changing anything in ~/.elakyn. */
+export async function doctorAbilities(o: { home?: string; env?: NodeJS.ProcessEnv; cwd?: string; offline?: boolean; escape?: { ok: boolean; detail: string } } = {}): Promise<{ rows: AbilityRow[]; underneath: string[] }> {
+  const env = o.env ?? process.env, home = o.home ?? defaultHome(), cwd = o.cwd ?? process.cwd(), prefs = loadPrefs(home);
+  let mode: SandboxMode = "workspace"; try { mode = modeFrom(env.ELAKYN_SANDBOX ?? prefs.sandbox); } catch {}
+  const core = new DevCore(cwd, home); // in memory: doctor's own checks never write to your journal
+  const gate = new Gate(core, { ask: async () => "deny" }); // nothing asks here; no tool is called
+  const keyring = defaultKeyring(home);
+  const accounts = new Accounts({ home, keyring, env });
+  const loop = new ModelLoop(core, gate, () => [], env.ELAKYN_BASE_URL ?? "http://localhost:11434/v1", env.ELAKYN_MODEL ?? "llama3.1");
+  loop.setRouter(ref => accounts.route(ref)); if (accounts.defaultModel) loop.setModel(accounts.defaultModel);
+  const body = new Body({ core, gate, cwd, home, keyring, sandbox: () => mode, unsafe: false, env });
+  if (env.ELAKYN_TOOLS === "off") body.why = "tools are off for this launch (ELAKYN_TOOLS=off)"; else await body.start();
+  try {
+    const choice = loadWebChoice(home, env);
+    const rows = await abilities({
+      brain: () => loop.brain(), allow: async () => !o.offline, registry: body.registry, why: body.why,
+      sandbox: { mode, escape: o.escape }, web: { choice, keySaved: choice?.provider === "tavily" && !!keyring.get(webKeyId("tavily")) },
+      memory: readMemory(home), where: "shell" });
+    return { rows, underneath: await underneath(body.registry, body.why) };
+  } finally { await body.reset(); }
+}
+
+/** Kin's memory and journal, read without opening them for writing (a DiskCore would create and chmod ~/.elakyn).
+ *  The count and the hash-chain check are DevCore's own, run on what's on disk. */
+class OnDisk extends DevCore { constructor(home: string, entries: any[], items: any[]) { super(home); this.entries = entries; this.items = items; } }
+function readMemory(home: string): { count(): number; verifyJournal(): boolean } | { error: string } {
+  try {
+    const jf = join(home, "journal.jsonl"), mf = join(home, "memory.json");
+    const entries = existsSync(jf) ? readFileSync(jf, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l)) : [];
+    return new OnDisk(home, entries, existsSync(mf) ? JSON.parse(readFileSync(mf, "utf8")) : []);
+  } catch (e: any) { return { error: `can't read it: ${String(e?.message ?? e).slice(0, 120)}` }; }
+}
+
 export async function doctorCommand(argv: string[]): Promise<number> {
   const r = doctor({ escape: !argv.includes("--no-escape-test") });
-  if (argv.includes("--json")) console.log(JSON.stringify(r, null, 2)); else printReport(r);
+  const fence = r.checks.find(x => x.id === "fence")?.data as { escape?: boolean } | undefined;
+  const esc = fence?.escape === undefined ? undefined : { ok: fence.escape, detail: fence.escape ? "a write outside the project was blocked" : "the escape test failed" };
+  const a = await doctorAbilities({ offline: argv.includes("--offline"), escape: esc }); r.abilities = a.rows; r.underneath = a.underneath;
+  if (argv.includes("--json")) console.log(JSON.stringify(r, null, 2)); else printReport(r, argv.includes("--details"));
   return r.ok ? 0 : 1;
 }

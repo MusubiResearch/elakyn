@@ -6,7 +6,7 @@ const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 const t = await createTestRenderer({ width: 96, height: 26 });
 const app = new App(t.renderer, { onSubmit() {} });
 app.setStatus({ model: "kimi-k3.1 · opencode go", memory: 128, grants: 3 });
-app.setSpools([{ id: "opencode", state: "busy" }, { id: "hermes", state: "warm" }, { id: "openclaw", state: "idle" }]);
+app.setAbilities([{ name: "edit files", state: "ok" }, { name: "search", state: "ok" }, { name: "run commands", state: "ok" }, { name: "web search", state: "idle" }]);
 const frames: any[] = []; let rec = true;
 const grab = async () => { await t.flush(); const f = t.captureSpans();
   frames.push({ cols: f.cols, rows: f.rows, lines: f.lines.map(l => l.spans.map(s => ({ t: s.text, fg: [s.fg.r, s.fg.g, s.fg.b], bg: [s.bg.r, s.bg.g, s.bg.b], b: (s.attributes & 1) ? 1 : 0 }))) }); };

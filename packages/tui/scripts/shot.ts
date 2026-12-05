@@ -11,7 +11,7 @@ app.setSlash([{ name: "model", hint: "switch the model she thinks with", args: "
   { name: "wrong", hint: "teach her what the right answer was", args: "<what>" }, { name: "plan", hint: "show or fold the plan" }, { name: "quit", hint: "journal check, then exit" }]);
 app.setModels(["llama3.1 · local", "qwen3-coder · local", "claude-sonnet · api", "grok-4 · api"], "llama3.1 · local");
 app.setStatus({ memory: 128, grants: 3, idle: "awake" });
-app.setSpools([{ id: "opencode", state: "busy" }, { id: "hermes", state: "warm" }, { id: "openclaw", state: "idle" }, { id: "goose", state: "off" }]);
+app.setAbilities([{ name: "edit files", state: "ok" }, { name: "search", state: "ok" }, { name: "run commands", state: "ok" }, { name: "web search", state: "idle" }]);
 const before = `export function readJournal(path: string) {\n  const lines = readFileSync(path, "utf8").split("\\n");\n  return lines.map(l => JSON.parse(l));\n}`;
 const after = `export function* readJournal(path: string) {\n  for (const line of lines(path)) {\n    const e = JSON.parse(line);\n    if (!verify(e)) throw new JournalTampered(e.seq);\n    yield e;\n  }\n}`;
 
