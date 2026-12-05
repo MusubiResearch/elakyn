@@ -20,7 +20,12 @@ import { rank, marks } from "./fuzzy.ts";
 import { parsePatch, makePatch, stats, type Row } from "./diff.ts";
 export type { Slash } from "./composer.ts";
 export type Answer = "once" | "always" | "deny";
-export interface SpoolRow { id: string; state: "idle" | "warm" | "busy" | "off" }
+/** One line of the sidebar's ability summary: what she can do, never which part underneath does it. */
+export interface AbilityDot { name: string; state: "ok" | "warn" | "down" | "idle" }
+/** A /status row: an ability, its level, one line on why, one on how to fix it, and (details only) what provides it. */
+export interface StatusRow { title: string; status: "ok" | "warn" | "down"; line: string; fix?: string; via?: string }
+/** One open-source part in /status's "Built on" section: a name and a line or two, each value read live by the caller. */
+export interface PartLine { title: string; state: "ok" | "off" | "down"; lines: string[] }
 export interface Status { model: string; memory: number; grants: number; idle: string }
 export interface Handlers {
   onSubmit(text: string, thread: string, mentions: string[]): void | Promise<void>;
@@ -33,7 +38,8 @@ export interface Handlers {
 }
 export interface Command { name: string; hint: string; run(): void | Promise<void> }
 export interface Reply { append(t: string): void; set(t: string): void; done(): void; readonly stopped: boolean }
-export interface Tool { output(text: string): void; done(ok?: boolean, summary?: string): void }
+/** via: where the step ran ("via Hermes Agent, fenced (bwrap), 0.6s · journal #42"), shown only when the row is open. */
+export interface Tool { output(text: string): void; done(ok?: boolean, summary?: string): void; via(text: string): void }
 export interface Work { step(label: string): void; tool(name: string, detail?: string): Tool; finish(summary: string, ok?: boolean): void }
 export interface SessionRow { id: string; title: string; age: string; turns: number; thread: string }
 export type ThreadState = "needs" | "working" | "done" | "idle";
@@ -49,7 +55,7 @@ export const mentionsIn = (s: string) => [...s.matchAll(/(?:^|\s)@([\w./\-#~]+)/
 export class App {
   private r: CliRenderer; private h: Handlers; private style: SyntaxStyle;
   private logo!: TextRenderable; private spindleText!: TextRenderable; private spin = 0; private spinAnim?: () => void;
-  private homeBox?: BoxRenderable; private homeStops: (() => void)[] = []; private logoAnim?: () => void; private side: BoxRenderable; private spoolList: TextRenderable; private threadList: TextRenderable; private crumb: TextRenderable; private modelPill: TextRenderable;
+  private homeBox?: BoxRenderable; private homeStops: (() => void)[] = []; private logoAnim?: () => void; private side: BoxRenderable; private abilityList: TextRenderable; private threadList: TextRenderable; private crumb: TextRenderable; private modelPill: TextRenderable;
   private body: BoxRenderable; private feeds = new Map<string, ScrollBoxRenderable>(); private active = "main"; private unread = new Set<string>();
   private secretP?: { box: BoxRenderable; dots: TextRenderable; buf: string; resolve(v?: string): void };
   private commands: Command[] = []; private slash: Slash[] = []; private models: string[] = [];
@@ -79,9 +85,9 @@ export class App {
     this.body = new BoxRenderable(r, { flexGrow: 1, flexDirection: "row", marginTop: 1 });
     this.side = new BoxRenderable(r, { width: 22, flexDirection: "column", paddingLeft: 2, paddingRight: 1, gap: 1, backgroundColor: theme.bg, flexShrink: 0, border: ["right"], borderColor: theme.line });
     const label = (s: string) => new TextRenderable(r, { content: s.toLowerCase(), fg: theme.faint });
-    this.threadList = new TextRenderable(r, { content: "" }); this.spoolList = new TextRenderable(r, { content: "" });
+    this.threadList = new TextRenderable(r, { content: "" }); this.abilityList = new TextRenderable(r, { content: "" });
     this.spindleText = new TextRenderable(r, { content: "" }); this.side.add(this.spindleText);
-    this.side.add(label("THREADS")); this.side.add(this.threadList); this.side.add(label("SPOOLS")); this.side.add(this.spoolList);
+    this.side.add(label("THREADS")); this.side.add(this.threadList); this.side.add(label("CAN DO")); this.side.add(this.abilityList);
     this.body.add(this.side); this.fit();
     (r as any).on?.("resize", () => { this.fit(); this.paintThreads(); this.paintMark(); this.paintDash(); this.paintStatus(); });
 
@@ -95,7 +101,7 @@ export class App {
     this.toastBox = new BoxRenderable(r, { position: "absolute", right: 3, bottom: 6, flexDirection: "column", gap: 1, zIndex: 50, alignItems: "flex-end" });
     for (const x of [head, this.body, this.planBox, this.queueLine, this.composer.box, foot]) root.add(x);
     r.root.add(root); r.root.add(this.toastBox); r.root.add(this.composer.pop);
-    this.thread("main"); this.setSpools([]); this.paintMark();
+    this.thread("main"); this.setAbilities([]); this.paintMark();
 
     r.keyInput.on("keypress", (k: any) => this.key(k));
     // a pasted key goes into the hidden field, never into the composer, its history, or the transcript
@@ -312,6 +318,36 @@ export class App {
       c.backgroundColor = mix(theme.bg, theme.panel, Math.min(1, at / 200)); });
   }
 
+  /** The status window: one row per ability (✓ ⚠ ✗), its line, and a fix under anything that isn't ok. With details,
+   *  each row also says which part provides it; the caller decides when that is shown. */
+  statusCard(title: string, rows: StatusRow[], o: { details?: boolean; footer?: string[]; parts?: PartLine[]; skills?: { title: string; lines: string[] }[] } = {}, thread = this.active) {
+    const c = new BoxRenderable(this.r, { flexDirection: "column", border: ["left"], borderColor: theme.lineHi, backgroundColor: theme.panel, paddingLeft: 2, paddingRight: 2, marginTop: this.top(thread) });
+    const col = { ok: theme.ok, warn: theme.warn, down: theme.kin }, mk = { ok: "✓", warn: "⚠", down: "✗" };
+    const w = Math.max(...rows.map(r => r.title.length), 6) + 2;
+    const down = rows.filter(r => r.status === "down").length, warn = rows.filter(r => r.status === "warn").length;
+    c.add(new TextRenderable(this.r, { content: st([fg(theme.text)(bold(title)), fg(theme.faint)(`  ${down ? `${down} down` : ""}${down && warn ? " · " : ""}${warn ? `${warn} to look at` : ""}${!down && !warn ? "all working" : ""}`)]) }));
+    for (const r of rows) {
+      c.add(new TextRenderable(this.r, { wrapMode: "word", content: st([fg(col[r.status])(mk[r.status] + " "), fg(theme.soft)(clean(r.title).padEnd(w)), fg(r.status === "ok" ? theme.dim : theme.text)(clean(r.line))]) }));
+      if (r.fix && r.status !== "ok") c.add(new TextRenderable(this.r, { wrapMode: "word", paddingLeft: 2 + w, content: st([fg(theme.faint)("→ "), fg(theme.dim)(clean(r.fix))]) }));
+      if (o.details && r.via) c.add(new TextRenderable(this.r, { wrapMode: "word", paddingLeft: 2 + w, content: st([fg(theme.faint)("via " + clean(r.via))]) }));
+    }
+    // the parts she's built on, shown by default: name, then each live line under it
+    const section = (head: string, items: { title: string; mark?: TextChunk; lines: string[] }[]) => {
+      if (!items.length) return; c.add(new TextRenderable(this.r, { content: st([fg(theme.text)(bold(head))]), marginTop: 1 }));
+      const pw = Math.max(...items.map(p => p.title.length), 6) + 4;
+      for (const p of items) { // the name in a fixed column; each line wraps inside its own column, so nothing spills under the name
+        const line = new BoxRenderable(this.r, { flexDirection: "row" }), right = new BoxRenderable(this.r, { flexDirection: "column", flexGrow: 1, flexShrink: 1 });
+        line.add(new TextRenderable(this.r, { width: pw, flexShrink: 0, content: st([p.mark ?? fg(theme.faint)("  "), fg(theme.soft)(clean(p.title))]) }));
+        for (const l of p.lines) right.add(new TextRenderable(this.r, { wrapMode: "word", content: st([fg(theme.dim)(clean(l))]) }));
+        line.add(right); c.add(line); }
+    };
+    const pm = { ok: fg(theme.ok)("● "), off: fg(theme.faint)("○ "), down: fg(theme.kin)("○ ") };
+    section("Built on", (o.parts ?? []).map(p => ({ title: p.title, mark: pm[p.state], lines: p.lines })));
+    section("Tools behind each ability", (o.skills ?? []).map(k => ({ title: k.title, lines: k.lines })));
+    for (const l of o.footer ?? []) c.add(new TextRenderable(this.r, { wrapMode: "word", content: st([fg(theme.faint)(clean(l))]) }));
+    this.feed(thread).add(c); this.mark(thread); this.updated.set(thread, Date.now());
+  }
+
   // ---------- tool rows: one line per call, folded; click or ctrl+o to unfold ----------
   private toolRow(parent: BoxRenderable, name: string, detail = ""): Tool {
     const row = new BoxRenderable(this.r, { flexDirection: "column" });
@@ -319,15 +355,17 @@ export class App {
     const out = new TextRenderable(this.r, { content: "", fg: theme.dim, wrapMode: "char" });
     const body = new BoxRenderable(this.r, { border: ["left"], borderColor: theme.faint, paddingLeft: 1, marginLeft: 1 }); body.add(out); body.visible = false;
     row.add(head); row.add(body); parent.add(row);
-    const lines: string[] = []; const start = Date.now(); let state: "run" | "ok" | "fail" = "run", sum = "", open = false, mine = false, pop = 0, fade = 0;
+    const lines: string[] = []; const start = Date.now(); let state: "run" | "ok" | "fail" = "run", sum = "", open = false, mine = false, pop = 0, fade = 0, prov = "", ended: number | undefined;
     const draw = () => {
-      const caret = lines.length ? (open ? "▾" : "▸") : " ", ms = secs(Date.now() - start);
+      const caret = lines.length || prov ? (open ? "▾" : "▸") : " ", ms = secs((ended ?? Date.now()) - start); // frozen once done
       const mark = state === "run" ? fg(theme.warn)(SPIN[this.frame % SPIN.length]) : state === "ok" ? fg(mix(theme.ok, theme.text, pop))("✓") : fg(mix(theme.kin, theme.text, pop))("✕");
       const c = (x: string) => mix(theme.bg, x, fade);
       head.content = st([fg(c(theme.faint))(caret + " "), fg(c(theme.soft))(bold(name.padEnd(6))), fg(c(theme.dim))(" " + detail), fg(theme.faint)("  "), mark,
         fg(c(theme.faint))([sum, ms, lines.length && !open ? `${lines.length} line${lines.length > 1 ? "s" : ""}` : ""].filter(Boolean).map(x => " " + x).join(" ·"))]);
       const shown = open && !this.expanded && lines.length > TOOL_FOLD ? [...lines.slice(0, TOOL_FOLD), `… ${lines.length - TOOL_FOLD} more · ctrl+o`] : lines;
-      out.content = shown.join("\n"); body.visible = open && lines.length > 0;
+      // provenance sits on top of the open row only; a folded row stays one clean line
+      out.content = prov && open ? st([fg(theme.faint)(prov), ...(shown.length ? [fg(theme.dim)("\n" + shown.join("\n"))] : [])]) : shown.join("\n");
+      body.visible = open && (lines.length > 0 || !!prov);
     };
     const setOpen = (v: boolean) => { if (!mine) open = v; draw(); };
     head.onMouseDown = () => { open = !open; mine = true; draw(); };
@@ -335,7 +373,8 @@ export class App {
     const stop = this.anim(draw); this.tween(180, k => { fade = k; draw(); }); draw();
     return {
       output: s => { lines.push(...clean(s).replace(/\n$/, "").split("\n")); if (lines.length > 400) lines.splice(0, lines.length - 400); draw(); },
-      done: (ok = true, summary = "") => { stop(); state = ok ? "ok" : "fail"; sum = summary; if (!ok && !mine) { open = true; mine = true; } fade = 1;
+      via: (t: string) => { prov = clean(t); draw(); },
+      done: (ok = true, summary = "") => { stop(); ended = Date.now(); state = ok ? "ok" : "fail"; sum = summary; if (!ok && !mine && lines.length) { open = true; mine = true; } fade = 1;
         this.tween(360, k => { pop = 1 - k; draw(); }); }, // the mark lands bright, then settles into its colour
     };
   }
@@ -423,12 +462,12 @@ export class App {
   // ---------- the gate, as an approval card ----------
   /** ←/→ to choose, enter to confirm; o / a / d work as shortcuts. Typing is held until you answer.
    *  Pass a diff and the card shows the exact change you're approving. */
-  ask(what: string, why: string, opts: { diff?: { path: string; patch: DiffInput } } = {}): Promise<Answer> {
+  ask(what: string, why: string, opts: { diff?: { path: string; patch: DiffInput }; mark?: string } = {}): Promise<Answer> {
     this.closePalette(false); this.composer.close(); this.composer.blur(); this.composer.locked = true;
     const card = new BoxRenderable(this.r, { flexDirection: "column", border: true, borderStyle: "rounded", borderColor: theme.warn, backgroundColor: theme.raised,
       paddingLeft: 2, paddingRight: 2, marginTop: 1, gap: 1, title: " Needs your OK ", titleColor: theme.warn });
     card.add(new TextRenderable(this.r, { content: why, fg: theme.text, wrapMode: "word" }));
-    card.add(new TextRenderable(this.r, { content: st([fg(theme.faint)("$ "), fg(theme.soft)(what)]), wrapMode: "char" }));
+    card.add(new TextRenderable(this.r, { content: st([fg(theme.faint)(opts.mark ?? "$ "), fg(theme.soft)(what)]), wrapMode: "char" }));
     if (opts.diff) card.add(this.diffBlock(opts.diff.path, opts.diff.patch).box);
     const buttons = new TextRenderable(this.r, { content: "" }); card.add(buttons);
     this.feed(this.active).add(card); this.pendingThread = this.active; this.paintThreads(); this.paintDash();
@@ -714,11 +753,12 @@ export class App {
     if (!working && this.logoAnim) { this.logoAnim(); this.logoAnim = undefined; this.paintLogo(1); }
     this.paintStatus();
   }
-  setSpools(rows: SpoolRow[]) {
-    const col = { idle: theme.dim, warm: theme.warn, busy: theme.ok, off: theme.faint }, dot = { idle: "○", warm: "◐", busy: "●", off: "·" };
-    this.spoolList.content = rows.length
-      ? st(rows.flatMap((s, i) => [...(i ? [fg(theme.text)("\n")] : []), fg(col[s.state])(dot[s.state] + " "), fg(s.state === "off" ? theme.faint : theme.soft)(s.id)]))
-      : t`${fg(theme.faint)("none yet")}`;
+  /** The sidebar's short ability summary. Empty means her tools haven't been checked yet (they start on first use). */
+  setAbilities(rows: AbilityDot[]) {
+    const col = { ok: theme.ok, warn: theme.warn, down: theme.kin, idle: theme.faint }, dot = { ok: "●", warn: "◐", down: "○", idle: "·" };
+    this.abilityList.content = rows.length
+      ? st(rows.flatMap((s, i) => [...(i ? [fg(theme.text)("\n")] : []), fg(col[s.state])(dot[s.state] + " "), fg(s.state === "ok" ? theme.soft : theme.faint)(s.name)]))
+      : t`${fg(theme.faint)("not checked yet")}`;
   }
   private hints(): string {
     if (this.dash) return "esc close";
@@ -741,6 +781,8 @@ export class App {
     this.modelPill.content = t`${fg(theme.faint)("◇ ")}${fg(theme.soft)(s.model)}`;
   }
   get waitingOnYou() { return !!this.pending; }
+  /** The thread on screen. */
+  get current() { return this.active; }
   private dead = false;
   stop() { this.dead = true; for (const s of this.homeStops) s(); this.homeStops = []; if (this.clock) clearInterval(this.clock); this.clock = undefined; this.anims.clear(); }
 }

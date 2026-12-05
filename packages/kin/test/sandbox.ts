@@ -31,6 +31,8 @@ try {
   writeFileSync(join(home, ".ssh/id_ed25519"), "PRIVATE KEY"); writeFileSync(join(kin, "credentials.json"), '{"k":"sk-secret"}');
   writeFileSync(join(home, ".netrc"), "machine x password y"); writeFileSync(join(ws, ".git/config"), "[core]\n"); writeFileSync(join(outside, "notes.txt"), "mine");
   writeFileSync(join(ws, "readme.md"), "hello");
+  mkdirSync(join(home, ".hermes"), { recursive: true }); writeFileSync(join(home, ".hermes/auth.json"), '{"token":"hermes-auth-SECRET"}'); writeFileSync(join(home, ".hermes/.env"), "FIRECRAWL_API_KEY=hermes-env-SECRET\n");
+  writeFileSync(join(home, ".hermes/config.yaml"), "model: x\n");
 
   const run = (mode: SandboxMode, script: string, network = true) => {
     const w = wrap("/bin/sh", ["-c", script], { mode, workspace: ws, home, kinHome: kin, state: [state], network });
@@ -49,6 +51,11 @@ try {
   // keys and Kin's own files: not readable, not writable
   for (const f of [join(home, ".ssh/id_ed25519"), join(kin, "credentials.json"), join(home, ".netrc")]) {
     const r = run("workspace", `cat '${f}'`); assert.ok(!r.out.includes("PRIVATE") && !r.out.includes("sk-secret") && !r.out.includes("password"), `reads ${f}`); }
+  // Hermes's own login and .env (Sprint 1): hidden, and not writable, while the rest of ~/.hermes stays readable
+  for (const f of [join(home, ".hermes/auth.json"), join(home, ".hermes/.env")]) { const r = run("workspace", `cat '${f}'; echo x >> '${f}'`);
+    assert.ok(!r.out.includes("SECRET"), `reads ${f}`); }
+  assert.equal(readFileSync(join(home, ".hermes/auth.json"), "utf8"), '{"token":"hermes-auth-SECRET"}', "the real file is untouched");
+  assert.ok(run("workspace", `cat '${join(home, ".hermes/config.yaml")}'`).out.includes("model: x"), "only the secret files are hidden");
   assert.ok(!can("workspace", `echo '{}' > ${kin}/grants.json`) && !existsSync(join(kin, "grants.json")), "can't grant itself permissions");
   // git hooks and config: the GitSpawn / hook route to running code later
   assert.ok(!can("workspace", "printf '#!/bin/sh\\nid' > .git/hooks/pre-commit"), "no new git hook"); assert.ok(!existsSync(join(ws, ".git/hooks/pre-commit")));

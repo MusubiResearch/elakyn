@@ -72,8 +72,11 @@ test("setup --non-interactive asks nothing, saves the name owner-only, and repor
   agentBin("hermes", "0.6.0");
   const r = spawnSync(process.execPath, [MAIN, "setup", "--non-interactive", "--name", "Ada"], { encoding: "utf8", env: { ...env(), ELAKYN_HOME: home, ELAKYN_KEYRING: "file", ELAKYN_SANDBOX_BACKEND: "none", NO_COLOR: "1" }, timeout: 20000 });
   expect(r.status).toBe(0);
-  for (const s of ["A model to think with", "The fence", "Agents on this machine", "hermes", "All set, Ada"]) expect(r.stdout).toContain(s);
-  expect(r.stdout).toContain("I won't start a spool until there is one");
+  for (const s of ["A model to think with", "The fence", "One assistant", "hermes", "All set, Ada"]) expect(r.stdout).toContain(s);
+  expect(r.stdout).toContain("I won't start my tools until there is one");
+  // the plain explanation: one assistant, open-source agents' tools underneath, and each one's install state
+  expect(r.stdout).toContain("Kin is one assistant"); expect(r.stdout).toContain("Hermes Agent (MIT): provides file editing");
+  expect(r.stdout).toMatch(/opencode\s+not installed\s+OpenCode \(MIT\): installable; Kin doesn't drive it yet/);
   const p = JSON.parse(readFileSync(join(home, "tui.json"), "utf8")); expect(p.name).toBe("Ada"); expect(p.setup.version).toBe(VERSION);
   expect(statSync(join(home, "tui.json")).mode & 0o777).toBe(0o600); expect(statSync(home).mode & 0o777).toBe(0o700);
   // re-runnable: it greets you back

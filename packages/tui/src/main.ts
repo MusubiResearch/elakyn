@@ -6,6 +6,10 @@ import { writeFileSync } from "node:fs";
 import { SessionStore, ago } from "../../kin/src/index.ts";
 import { VERSION, CODENAME, TARGET } from "./version.ts";
 
+// a model, search instance or tool host on this machine is never reached through a proxy (Bun's fetch follows HTTP_PROXY,
+// which would send a local Ollama or Kin's own relay off the machine, or fail)
+{ const loop = ["127.0.0.1", "localhost", "::1"]; const cur = (process.env.NO_PROXY ?? process.env.no_proxy ?? "").split(",").map(s => s.trim()).filter(Boolean);
+  process.env.NO_PROXY = [...new Set([...cur, ...loop])].join(","); }
 // musl release builds carry their libc in the build; OpenTUI reads it to pick its native library
 if (process.env.ELAKYN_BUILD_LIBC === "musl") process.env.OPENTUI_LIBC ??= "musl";
 
@@ -20,15 +24,17 @@ if (cmd === "--help" || cmd === "-h" || cmd === "help") { console.log(`elakyn ${
   elakyn                      open Kin in this folder
   elakyn -c                   continue the last thread here
   elakyn --resume [id]        pick a saved thread
-  elakyn --unsafe             let spools start even where there's no OS sandbox (this launch only)
+  elakyn --unsafe             let Kin's tools start even where there's no OS sandbox (this launch only)
   elakyn dashboard            every thread at a glance
   elakyn sessions list|search <q>|delete <id>
   elakyn export <id> [file]   a thread as markdown
   elakyn auth login|list|switch|logout
   elakyn models [provider]
 
-  elakyn setup                a short first run: your name, a provider, the fence, your agents
-  elakyn doctor [--json]      check this install; exits 1 if something needs fixing
+  elakyn setup                a short first run: your name, a provider, the fence, what Kin runs on
+  elakyn doctor [--json]      what Kin can do right now, then this install; exits 1 if the install needs fixing
+         [--details] [--offline]   the tools behind each ability · don't ping the model
+  elakyn trust [--revoke [dir] | --revoke --all]   folders Kin's tools may start in without asking
   elakyn spool add <agent>    install opencode, claude, codex, grok or hermes with its own installer (asks first)
   elakyn update [--channel stable|next] [version] [--rollback]
   elakyn uninstall [--keep-data | --yes]
@@ -52,6 +58,7 @@ if (cmd === "sessions" || cmd === "export") {
 if (cmd === "auth" || cmd === "models") exit(await (await import("./cli/auth.ts")).authCommand(argv));
 if (cmd === "doctor") exit(await (await import("./cli/doctor.ts")).doctorCommand(argv));
 if (cmd === "setup") exit(await (await import("./cli/setup.ts")).setupCommand(argv));
+if (cmd === "trust") exit((await import("./cli/trust.ts")).trustCommand(argv));
 if (cmd === "spool" || cmd === "spools") exit(await (await import("./cli/spool.ts")).spoolCommand(argv));
 if (cmd === "update" || cmd === "upgrade") exit(await (await import("./cli/update.ts")).updateCommand(argv));
 if (cmd === "uninstall") exit(await (await import("./cli/update.ts")).uninstallCommand(argv));

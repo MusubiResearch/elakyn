@@ -3,14 +3,16 @@
 // (ELAKYN_BASE_URL / ELAKYN_MODEL / ELAKYN_API_KEY pick the model; ELAKYN_MODELS="a,b,c" seeds the model list)
 import { createCliRenderer } from "@opentui/core"; import { join, relative, resolve } from "node:path"; import { readdirSync, readFileSync, statSync } from "node:fs";
 import { App, type Slash } from "./app.ts"; import { applyTheme, palettes, theme } from "./theme.ts"; import { writeFileSync, mkdirSync } from "node:fs";
-import { DiskCore, defaultHome, ModelLoop, Gate, wake, Idle, dreamJob, SkillStore, reflectJob, tidyJob, prepJob, SessionStore, ago, openCode, OPENCODE_FREE, type AcpSpool, type Msg,
-  Accounts, Catalog, defaultKeyring, TrustStore, clean, hasSecret, redactSecrets, modeFrom, describeSandbox, detectSandbox, MODES, type SandboxMode } from "../../kin/src/index.ts";
+import { DiskCore, defaultHome, ModelLoop, Gate, wake, Idle, dreamJob, SkillStore, reflectJob, tidyJob, prepJob, SessionStore, ago, type Msg,
+  Accounts, Catalog, defaultKeyring, clean, hasSecret, redactSecrets, modeFrom, describeSandbox, detectSandbox, MODES, type SandboxMode,
+  WebAccess, WEB_PROVIDERS, loadWebChoice, saveWebChoice, webKeyId, checkSecret, TrustStore } from "../../kin/src/index.ts";
+import { Body, kinTurn, showStatus, trustQuestion } from "./body.ts"; import { SLASH } from "./commands.ts";
 import { realpathSync } from "node:fs";
 import { SHORT } from "./version.ts";
 
 const argv = process.argv.slice(2);
 const sessions = new SessionStore(process.cwd());
-// --unsafe: for this launch only, spools may start where no OS sandbox exists (fence-first otherwise refuses them)
+// --unsafe: for this launch only, her tools may start where no OS sandbox exists (fence-first otherwise refuses them)
 const unsafe = argv.includes("--unsafe");
 
 const flag = (...n: string[]) => argv.findIndex(a => n.includes(a));
@@ -27,20 +29,26 @@ const core = new DiskCore(process.cwd()); const skills = new SkillStore(defaultH
 let app!: App;
 // the gate's question in plain words: what she wants to do on top, the exact effect underneath
 const plain = (e: any) => e.t === "read" ? `read ${relative(process.cwd(), e.path) || e.path}` : e.t === "write" ? `change ${relative(process.cwd(), e.path) || e.path}`
-  : e.t === "exec" ? `run ${e.cmd}` : e.t === "network" ? `reach ${e.url}` : e.t === "spend" ? `spend $${(e.cents / 100).toFixed(2)}` : e.t === "send" ? `send to ${e.to}` : JSON.stringify(e);
+  : e.t === "trust" ? `trust ${e.dir}` : e.t === "exec" ? `run ${e.cmd}` : e.t === "network" ? `reach ${e.url}` : e.t === "spend" ? `spend $${(e.cents / 100).toFixed(2)}` : e.t === "send" ? `send to ${e.to}` : JSON.stringify(e);
 const reason = (why: string) => ({ "outside workspace": "That's outside this workspace, so I'm asking first.", "network access": "That uses the network, so I'm asking first.",
   "runs a command": sandboxMode !== "off" && detectSandbox().backend !== "none" ? `It runs a command, fenced by the ${sandboxMode} sandbox.` : "It runs a command on your machine.", "spends money": "It spends money.", "speaks for you": "It speaks for you.",
-  "may hold secrets": "That file may hold secrets, so I'm asking first.", "changes what runs automatically": "That file decides what runs on its own (hooks, tools, configs), so I'm asking first." } as Record<string, string>)[why] ?? why;
+  "untrusted folder": "This folder isn't trusted yet.", "may hold secrets": "That file may hold secrets, so I'm asking first.", "changes what runs automatically": "That file decides what runs on its own (hooks, tools, configs), so I'm asking first." } as Record<string, string>)[why] ?? why;
 const project = (() => { try { return realpathSync(process.cwd()); } catch { return process.cwd(); } })();
-const gate = new Gate(core, { ask: (e, why) => app.ask(plain(e), `I'd like to ${plain(e)}. ${reason(why)}`) }, join(defaultHome(), "grants.json"), { project }); // grants stay with this project
-const trust = new TrustStore(defaultHome());
-// the OS fence spools run in: workspace (default), read-only, strict, or off. Env wins for one launch; /sandbox saves it.
+// folder trust is the Gate's too: before her tools start in a folder you haven't trusted, the card asks once
+const trustAsk = (e: { dir: string }, why: string) => { const q = trustQuestion(e.dir, why, sandboxMode, detectSandbox().backend); return app.ask(q.what, q.why, { mark: q.mark }); };
+const trust = new TrustStore(defaultHome()); // "always" answers live in Kin's own ~/.elakyn/trusted.json, never in an organ's state
+const gate = new Gate(core, { ask: (e, why) => e.t === "trust" ? trustAsk(e, why) : app.ask(plain(e), `I'd like to ${plain(e)}. ${reason(why)}`) }, join(defaultHome(), "grants.json"), { project, trust }); // grants stay with this project
+// the OS fence her tools run in: workspace (default), read-only, strict, or off. Env wins for one launch; /sandbox saves it.
 let sandboxMode: SandboxMode = (() => { try { return modeFrom(process.env.ELAKYN_SANDBOX ?? prefs.sandbox); } catch { return "workspace"; } })();
 const saveSandbox = (m: SandboxMode) => { try { mkdirSync(defaultHome(), { recursive: true }); prefs = { ...prefs, sandbox: m }; writeFileSync(prefsPath, JSON.stringify(prefs, null, 2)); } catch {} };
 const loop = new ModelLoop(core, gate, () => skills.activeSkills());
-const accounts = new Accounts({ home: defaultHome(), keyring: defaultKeyring(defaultHome()), journal: (k, b) => core.journal(k, b),
+const keyring = defaultKeyring(defaultHome());
+const accounts = new Accounts({ home: defaultHome(), keyring, journal: (k, b) => core.journal(k, b),
   allow: url => gate.check({ t: "network", url }, { quiet: true }) }); // listing models never prompts; it falls back to the catalog
 loop.setRouter(ref => accounts.route(ref)); if (accounts.defaultModel) loop.setModel(accounts.defaultModel); const histories = new Map<string, Msg[]>(); const hist = (t: string) => histories.get(t) ?? (histories.set(t, []), histories.get(t)!);
+// her hands: the organs (Hermes's file, search and shell tools for now), started on first use. ELAKYN_TOOLS=off answers without them.
+const body = new Body({ core, gate, cwd: process.cwd(), home: defaultHome(), keyring, sandbox: () => sandboxMode, unsafe }); let toldWeaker = false;
+if (process.env.ELAKYN_TOOLS === "off") body.why = "tools are off for this launch (ELAKYN_TOOLS=off)";
 let lastTalk = Date.now(), last: { prompt: string; output: string } | null = null; const stoppers = new Map<string, AbortController>();
 // each thread is a saved session; the session is created on the first thing you say in it
 const sessionOf = new Map<string, string>();
@@ -73,16 +81,7 @@ async function attach(mentions: string[]): Promise<string> {
   return ctx;
 }
 
-const slash: Slash[] = [
-  { name: "connect", hint: "log in to a provider or find local models", args: "[provider]" }, { name: "models", hint: "pick from every connected provider" },
-  { name: "disconnect", hint: "remove a saved provider key", args: "<provider> [label]" },
-  { name: "model", hint: "switch the model she thinks with", args: "[name]" }, { name: "theme", hint: "ink (clean) or loom (indigo)", args: "[ink|loom]" }, { name: "new", hint: "start a separate thread", args: "<name>" },
-  { name: "resume", hint: "bring back an earlier session" }, { name: "dashboard", hint: "every thread at once" }, { name: "fork", hint: "branch this thread into a peer", args: "[name]" },
-  { name: "rename", hint: "retitle this session", args: "<title>" }, { name: "opencode", hint: "hand a task to the OpenCode spool", args: "<task>" },
-  { name: "grants", hint: "standing permissions" }, { name: "untrust", hint: "forget folder trust for spools here" }, { name: "sandbox", hint: "the fence spools run in", args: "[workspace|read-only|strict|off]" }, { name: "revoke", hint: "she asks again for everything" }, { name: "skills", hint: "learned and waiting on you" },
-  { name: "adopt", hint: "keep a skill she proposed", args: "<skill>" }, { name: "reject", hint: "drop a skill she proposed", args: "<skill>" },
-  { name: "wrong", hint: "teach her what the right answer was", args: "<what>" }, { name: "quit", hint: "check the journal, then exit" },
-];
+const slash: Slash[] = SLASH;
 app = new App(r, {
   files, onThread: t => core.journal("thread.open", { thread: t }),
   onInterrupt: th => stoppers.get(th)?.abort(),
@@ -110,11 +109,12 @@ app = new App(r, {
       let name = (arg || `${thread}-fork`).toLowerCase().replace(/[^a-z0-9]+/g, "-"); for (let i = 2; app.threads.includes(name); i++) name = `${thread}-fork-${i}`;
       const nid = sessions.fork(sid(thread), name)!; sessionOf.set(name, nid); const s = sessions.load(nid)!; histories.set(name, [...s.messages]);
       app.restore(name, s.messages, s.title); app.say("note", `Forked from ${thread}. Same memory, separate talk.`); return; }
-    if (cmd === "/opencode" || cmd === "/oc") { if (!arg) { app.say("note", "Tell her what to hand over: /opencode <task>"); return; } return weave(thread, arg); }
+    if (cmd === "/status") return status(arg === "details" || arg === "-d" || arg === "--details", thread);
     if (cmd === "/sandbox") return sandbox(arg);
-    if (cmd === "/untrust") { trust.revoke(process.cwd()); app.say("note", "Forgot trust for this folder. Spools will ask again."); return; }
+    if (cmd === "/web") return web(arg);
     if (cmd === "/grants") { app.say("note", gate.list().join("\n") || "No standing grants."); return; }
-    if (cmd === "/revoke") { gate.revoke(); app.say("note", "All grants revoked."); return refresh(); }
+    if (cmd === "/revoke") { gate.revoke(); app.say("note", "All grants revoked. /trust revoke also forgets this folder's trust."); return refresh(); }
+    if (cmd === "/trust") return trustCmd(arg);
     if (cmd === "/skills") { app.say("note", `active: ${skills.active.map(s => s.name).join(", ") || "none"}\nwaiting: ${skills.pending.map(s => s.name).join(", ") || "none"}`); return; }
     if (cmd === "/adopt" || cmd === "/reject") {
       const ok = cmd === "/adopt" ? skills.adopt(arg) : skills.reject(arg); core.journal("decision.settled", { id: `skill:${arg}`, answer: cmd.slice(1) });
@@ -124,10 +124,16 @@ app = new App(r, {
     const history = hist(thread); core.journal("user.said", { said, thread, mentions }); lastTalk = Date.now(); idle.reset(); app.setStatus({ idle: "awake" });
     history.push({ role: "user", content: said + (await attach(mentions)) }); record(thread, { role: "user", content: said });
     // threads run side by side: each has its own stop button, and replies land in their own thread even if you switch away
-    const out = app.say("kin", "", thread); app.busy("thinking", thread); const stop = new AbortController(); stoppers.set(thread, stop);
-    try { const reply = await loop.stream(history, t => { app.busy("writing", thread); out.append(t); }, stop.signal); history.push({ role: "assistant", content: reply }); record(thread, { role: "assistant", content: reply }); last = { prompt: said, output: reply }; }
-    catch (e: any) { if (!stop.signal.aborted) out.set(`I couldn't reach the model (${e.message ?? e}). Set **ELAKYN_BASE_URL** and try again.`); }
-    finally { stoppers.delete(thread); out.done(); app.busy(undefined, thread); refresh(); }
+    const stop = new AbortController(); stoppers.set(thread, stop); app.busy("thinking", thread);
+    try {
+      if (!body.registry && !body.why) { app.busy("getting my tools ready", thread); await body.start(); showAbilities(); }
+      if (body.why && !toldWeaker) { toldWeaker = true; app.say("note", `I'll answer without tools: ${body.plain} /status shows what's working.`, thread); }
+      let reply: string;
+      if (body.ready) reply = await kinTurn({ app, thread, loop, registry: body.registry!, history, signal: stop.signal });
+      else { const out = app.say("kin", "", thread); try { reply = await loop.stream(history, t => { app.busy("writing", thread); out.append(t); }, stop.signal); } finally { out.done(); } }
+      history.push({ role: "assistant", content: reply }); record(thread, { role: "assistant", content: reply }); last = { prompt: said, output: reply };
+    } catch (e: any) { if (!stop.signal.aborted) app.say("kin", `I couldn't reach the model (${e.message ?? e}). Set **ELAKYN_BASE_URL** and try again.`, thread).done(); }
+    finally { stoppers.delete(thread); app.busy(undefined, thread); refresh(); showAbilities(); }
   },
 });
 app.setPins(prefs.pins?.[process.cwd()] ?? []);
@@ -177,67 +183,64 @@ async function connect(q: string) {
     return { name: p.name, hint: [c ? "connected ✓" : p.local ? "local · no key" : p.env[0] ?? "", Object.keys(p.models).length ? `${Object.keys(p.models).length} models` : ""].filter(Boolean).join(" · "), run: () => go(p.id) }; }));
 }
 
-// ---- /sandbox: show or change the fence. Loosening it to off asks first; a change restarts warm spools so it takes hold.
+// ---- /sandbox: show or change the fence. Loosening it to off asks first; a change restarts her tools so it takes hold.
 async function sandbox(arg: string) {
   if (!arg) { app.say("note", `Sandbox: ${describeSandbox(sandboxMode)}.`); return; }
   let m: SandboxMode; try { m = modeFrom(arg); } catch (e: any) { app.say("note", e.message); return; }
-  if (m === "off" && await app.ask("turn the sandbox off", "Spools would run commands with your full access, and only my Gate would stand in the way. Turn it off?") === "deny") return;
-  if (m !== "off" && detectSandbox().backend === "none") { app.say("note", `There's no OS sandbox on this machine: ${detectSandbox().detail}.${m === "strict" ? " Strict mode won't start spools until there is." : ""}`); }
+  if (m === "off" && await app.ask("turn the sandbox off", "My tools would run commands with your full access, and only my Gate would stand in the way. Turn it off?") === "deny") return;
+  if (m !== "off" && detectSandbox().backend === "none") { app.say("note", `There's no OS sandbox on this machine: ${detectSandbox().detail}.${m === "strict" ? " Strict mode won't start my tools until there is." : ""}`); }
   sandboxMode = m; saveSandbox(m); core.journal("sandbox.mode", { mode: m });
-  for (const [t, sp] of spools) { await sp.sleep().catch(() => {}); spools.delete(t); }
+  await body.reset(); toldWeaker = false; if (process.env.ELAKYN_TOOLS === "off") body.why = "tools are off for this launch (ELAKYN_TOOLS=off)"; showAbilities();
   app.say("note", `Sandbox: ${describeSandbox(m)}.`); refresh();
 }
 
-// ---- spools: OpenCode first. One ACP session per thread (a session runs one prompt at a time), kept warm between tasks ----
-const spools = new Map<string, AcpSpool>(); let spoolState: "idle" | "warm" | "busy" | "off" = "idle";
-const showSpools = () => app.setSpools([{ id: "opencode", state: spoolState }, { id: "hermes", state: "idle" }, { id: "openclaw", state: "idle" }]);
-async function weave(thread: string, task: string) {
-  const out = app.say("kin", "", thread); app.busy("briefing opencode", thread); const rows = new Map<string, ReturnType<typeof app.tool>>();
-  let s = spools.get(thread);
-  const ocModel = process.env.ELAKYN_OPENCODE_MODEL ?? OPENCODE_FREE;
-  if (!s) { s = openCode({ cwd: process.cwd(), core, gate, model: ocModel, env: accounts.envFor(ocModel.split("/")[0]), sandboxMode, unsafe, onEvent: e => {
-      if (e.t === "sandbox" && e.note && e.mode !== "off") app.say("note", `OpenCode is running without an OS sandbox (${e.note.replace(/^no OS sandbox: /, "")}). My Gate still asks before commands.`, thread);
-      if (e.t === "tool" && e.title && !rows.has(e.id)) rows.set(e.id, app.tool(e.title, e.kind ?? "", thread));
-      if (e.t === "tool" && (e.status === "completed" || e.status === "failed")) { rows.get(e.id)?.done(e.status === "completed"); }
-      if (e.t === "retry") app.busy(`opencode retrying (${e.attempt})`, thread); } });
-    spools.set(thread, s); }
-  // folder trust: files here that make OpenCode run code by itself (MCP servers, plugins, hooks, git fsmonitor) need your OK first
-  const tc = trust.check(process.cwd());
-  if (!tc.ok) { const a = await app.ask(`trust ${process.cwd().replace(process.env.HOME ?? "\0", "~")}`,
-      `${tc.changed ? "Since you trusted this folder, these changed" : "This folder has files that make OpenCode run code on its own"}: ${tc.found.join(", ")}. Trust it for spools?`);
-    core.journal("trust.asked", { dir: project, found: tc.found, changed: tc.changed, answer: a });
-    if (a === "deny") { out.set("I left OpenCode off in this folder. Review those files, then ask me again."); out.done(); app.busy(undefined, thread); return; }
-    if (a === "always") trust.grant(process.cwd()); }
-  const stop = new AbortController(); stoppers.set(thread, stop); stop.signal.addEventListener("abort", () => s!.cancel());
+// ---- /web: Kin picks how she searches. The key stays in your keychain; her tools only ever reach it through her.
+async function web(arg: string) {
+  const [p, url] = arg.split(/\s+/).filter(Boolean); const home = defaultHome();
+  if (!p) { const c = loadWebChoice(home); app.say("note", c ? `Web search: ${WEB_PROVIDERS[c.provider].name}${c.base ? ` at ${c.base}` : ""}. Change it with /web tavily, /web searxng <url> or /web off.` : "Web search is off. Turn it on with /web tavily (your key, or Tavily's free tier) or /web searxng <your instance>."); return; }
   try {
-    await s.start(); spoolState = "busy"; showSpools();
-    const recent = hist(thread).slice(-6).map(m => `${m.role}: ${m.content.slice(0, 400)}`).join("\n");
-    await s.brief({ mission: `oc-${Date.now()}`, thread, goal: task, context: recent });
-    app.busy("opencode working", thread);
-    for await (const t of s.run()) out.append(t);
-    const h = await s.harvest(); let kept = 0, held = 0;
-    for (const w of h.writes) { const v = core.intake(w); v.v === "committed" || v.v === "duplicate" ? kept++ : held++; }
-    const files = h.writes.filter(w => w.kind === "file").length;
-    app.say("note", `OpenCode ${s.version} · ${files} file${files === 1 ? "" : "s"} changed · ${kept} kept in memory${held ? `, ${held} held for you` : ""}`, thread);
-    hist(thread).push({ role: "user", content: `[handed to opencode] ${task}` }, { role: "assistant", content: h.output });
-    record(thread, { role: "user", content: `/opencode ${task}` }); record(thread, { role: "assistant", content: h.output });
-    spoolState = "warm";
-  } catch (e: any) {
-    const m = String(e?.message ?? e); spoolState = /ENOENT|not running|exited/.test(m) || e?.code === "UNFENCED" ? "off" : "warm";
-    if (e?.code === "UNFENCED") spools.delete(thread); // fence-first: she explains, and starts nothing
-    out.set(e?.code === "UNFENCED" ? m : /ENOENT/.test(m) ? "OpenCode isn't installed here. Run **elakyn spool add opencode** in a terminal, then try again."
-      : e?.code === -32000 || /auth/i.test(m) ? "OpenCode needs a login for that model. Run **opencode auth login**, or use a free model." : `OpenCode stopped: ${m}`);
-  } finally { stoppers.delete(thread); out.done(); app.busy(undefined, thread); showSpools(); refresh(); }
+    if (p === "off") saveWebChoice(home, undefined);
+    else if (p === "tavily") { const key = await app.secret("Tavily", `Paste your Tavily API key, or press Esc to use Tavily's keyless tier. It goes to ${accounts.store} and only ever to api.tavily.com, sent by me; my tools never see it.`);
+      if (key) keyring.set(webKeyId("tavily"), checkSecret(key)); saveWebChoice(home, { provider: "tavily" }); }
+    else if (p === "searxng") { if (!url) { app.say("note", "Tell me where it runs: /web searxng http://localhost:8080"); return; }
+      new WebAccess({ choice: { provider: "searxng", base: url }, core }); saveWebChoice(home, { provider: "searxng", base: url }); }
+    else { app.say("note", "I know tavily and searxng. /web off turns web search off."); return; }
+  } catch (e: any) { app.say("note", e.message); return; }
+  core.journal("web.choice", { provider: p }); await body.reset(); toldWeaker = false; if (process.env.ELAKYN_TOOLS === "off") body.why = "tools are off for this launch (ELAKYN_TOOLS=off)"; showAbilities();
+  app.say("note", p === "off" ? "Web search is off." : `Web search: ${WEB_PROVIDERS[p as "tavily"].name}. Each search asks you before it reaches ${p === "tavily" ? "api.tavily.com" : url}.`);
 }
-process.on("exit", () => { for (const s of spools.values()) s.sleep().catch(() => {}); });
 
-function quit() { r.destroy(); console.log(core.verifyJournal() ? "Journal intact." : "Journal was altered!"); process.exit(0); }
+// ---- /trust: this folder's trust, asked through the Gate. No argument: say where it stands, or ask now if it hasn't been
+// answered (or was refused this launch). revoke: forget it, stop her tools, and ask again next time.
+async function trustCmd(arg: string) {
+  const dir = process.cwd(), f = gate.folder(dir);
+  if (arg === "revoke" || arg === "--revoke") {
+    const had = gate.revokeFolder(dir); await body.reset(); toldWeaker = false; showAbilities();
+    app.say("note", had ? "I forgot this folder's trust and stopped my tools. I'll ask again before they start here." : "This folder wasn't trusted, so there was nothing to forget."); return;
+  }
+  if (arg) { app.say("note", "Use /trust to see or answer this folder's trust, or /trust revoke to forget it."); return; }
+  if (f.state === "always") { app.say("note", `This folder is trusted${f.at ? ` (since ${f.at.slice(0, 10)})` : ""}, kept in ${trust.where().replace(process.env.HOME ?? "\0", "~")}. /trust revoke forgets it.`); return; }
+  if (f.state === "once") { app.say("note", "This folder is trusted for this launch. I'll ask again next time; /trust revoke takes it back now."); return; }
+  if (f.state === "denied") gate.revokeFolder(dir); // you asked to be asked again
+  await body.reset(); toldWeaker = false; app.busy("getting my tools ready"); try { await body.start(); } finally { app.busy(undefined); } showAbilities();
+  app.say("note", body.ready ? "My tools are ready in this folder." : `I'll answer without tools: ${body.plain}`);
+}
+
+// ---- /status: what's working and what isn't, by ability, from live checks. The rows never name the parts underneath;
+// /status details adds which part provides each ability.
+const showAbilities = () => app.setAbilities(body.summary());
+const status = (details: boolean, thread: string) => showStatus({ app, thread, body, loop, gate, core, home: defaultHome(), keyring, sandbox: sandboxMode, unsafe, details });
+process.on("exit", () => { body.registry?.stop().catch(() => {}); });
+
+async function quit() { await body.reset().catch(() => {}); r.destroy(); console.log(core.verifyJournal() ? "Journal intact." : "Journal was altered!"); process.exit(0); }
 const note = (t: string) => app.say("note", t);
-app.setSlash(slash); showSpools(); accounts.probeLocal().then(refreshModels);
+app.setSlash(slash); showAbilities(); accounts.probeLocal().then(refreshModels);
 app.setCommands([
+  { name: "Status", hint: "what's working and what isn't · /status", run: () => status(false, app.current) },
   { name: "Skills", hint: "what she's learned and what waits on you", run: () => note(`active: ${skills.active.map(s => s.name).join(", ") || "none"}\nwaiting: ${skills.pending.map(s => s.name).join(", ") || "none"}`) },
   { name: "Grants", hint: "standing permissions", run: () => note(gate.list().join("\n") || "No standing grants.") },
-  { name: "Revoke all grants", hint: "she asks again for everything", run: () => { gate.revoke(); note("All grants revoked."); refresh(); } },
+  { name: "Revoke all grants", hint: "standing permissions only", run: () => { gate.revoke(); note("All grants revoked."); refresh(); } },
+  { name: "Folder trust", hint: "see or answer it · /trust, /trust revoke", run: () => trustCmd("") },
   { name: "Search what you sent", hint: "↑ walks it too", run: () => app.historySearch() },
   { name: "Show all tool output", hint: "ctrl+o", run: () => app.toggleDetail() },
   { name: "Fold the plan", hint: "ctrl+t", run: () => app.togglePlan() },
@@ -261,7 +264,7 @@ if (resumeArg !== undefined || wantContinue) { // -c: the latest here · --resum
   const id = resumeArg ? sessions.resolveId(resumeArg) : wantContinue ? sessions.latest()?.id : undefined;
   if (id) bringBack(id); else if (resumeArg === "" && recent.length) { app.home({ where, version: SHORT, brief: [], sessions: recent }); setTimeout(() => app.resume(), 50); }
   else { app.home({ where, version: SHORT, brief: ["No saved session matched, so here's a fresh start."], sessions: recent }); }
-} else app.home({ where, version: SHORT, brief: !w.ok ? [w.brief[0]] : [...(unsafe ? ["Started with --unsafe: if there's no sandbox here, spools run unfenced."] : []), ...(w.brief.length ? ["While you were away", ...w.brief.slice(0, 3)] : ["I'm awake. What are we working on?"])], sessions: recent });
+} else app.home({ where, version: SHORT, brief: !w.ok ? [w.brief[0]] : [...(unsafe ? ["Started with --unsafe: if there's no sandbox here, my tools run unfenced."] : []), ...(w.brief.length ? ["While you were away", ...w.brief.slice(0, 3)] : ["I'm awake. What are we working on?"])], sessions: recent });
 if (wantDash) setTimeout(() => app.openDash(), 50);
 const idle = new Idle(core).add(tidyJob()).add(reflectJob(skills, loop)).add(dreamJob(skills, loop)).add(prepJob([], gate, skills));
 setInterval(async () => {

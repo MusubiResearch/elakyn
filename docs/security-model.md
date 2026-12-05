@@ -15,7 +15,7 @@ Elakyn runs other agents on your computer. Assume any spool, model or repository
    In every mode, `~/.elakyn`, SSH and cloud key folders are hidden, and `.git/config`, `.git/hooks` and `.git/info` are read-only.
 2. **The Gate.** Commands, edits outside the project, config that can run code, secret-looking files and network use are asked first. Paths are checked after resolving symlinks.
 3. **Grants.** "Always" is offered only for a plain command with no chaining, pipes or substitutions, and only for one project. You can see and revoke grants with `/grants` and `/revoke`.
-4. **Folder trust.** A repository's own agent config and hooks don't run until you trust the folder. Trust is fingerprinted, so a changed config asks again.
+4. **Folder trust.** Kin's tools don't start in a folder until her Gate has asked you once: Allow once (this launch), Always (kept in Kin's own `~/.elakyn/trusted.json`) or Deny (no tools, and no agent process starts). Trust is fingerprinted against the files that make tools run code on their own, so a changed config asks again. `/trust revoke` or `elakyn trust --revoke` forgets it.
 5. **Keys.** Keys go into the system keychain through a hidden field. They never go in argv, chat, the journal, memory or a spool's environment unless that spool needs them. They're bound to their provider's host and redacted from anything written down.
 6. **Output.** Terminal escape sequences from models and tools are stripped before they reach your screen.
 7. **Journal.** Every effect is written to a hash-chained journal you can verify. A refused spool start is journaled too.

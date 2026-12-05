@@ -7,11 +7,12 @@
 | `/connect [provider]` | Add a model provider. The key goes in a hidden field, then into your keychain. `/connect custom <id> <url> [models]` adds any OpenAI-compatible endpoint |
 | `/models`, `/model` | Pick a model |
 | `/disconnect <provider> [label]` | Remove a saved key |
-| `/opencode`, `/oc` | Start the OpenCode spool |
 | `/sandbox [workspace\|read-only\|strict\|off]` | Show or change the fence. Turning it off asks first |
 | `/new`, `/fork`, `/rename`, `/resume`, `/dashboard` | Threads and sessions |
-| `/grants`, `/revoke` | See and take back what spools may do |
-| `/untrust` | Take back trust for this folder |
+| `/grants`, `/revoke` | See and take back standing permissions |
+| `/trust [revoke]` | This folder's trust: see it, be asked again, or forget it (also `elakyn trust --revoke [dir]` in a shell) |
+| `/status [details]` | What's working, what Kin is built on (each open-source part, read live), and with details the tools behind each ability |
+| `/web [tavily\|searxng <url>\|off]` | How Kin searches the web |
 | `/skills`, `/adopt`, `/reject`, `/wrong` | Kin's proposals and corrections |
 | `/theme` | `ink` (default) or `loom` |
 | `/quit` | Leave |
@@ -71,7 +72,7 @@ The folder is 0700, and each file is 0600.
 |---|---|
 | `accounts.json` | Which providers you've connected (no keys) |
 | `credentials.json` | Keys, only when `ELAKYN_KEYRING=file` |
-| `grants.json`, `trusted.json`, `trust.json` | Permissions and folder trust |
+| `grants.json`, `trusted.json`, `trusted-at.json`, `trust.json` | Permissions, folders trusted with Always (and when), memory-merge trust |
 | `journal.jsonl` | Every effect, hash-chained |
 | `memory.json` | What Kin remembers |
 | `sessions/<folder>/<id>.jsonl` | Your threads |

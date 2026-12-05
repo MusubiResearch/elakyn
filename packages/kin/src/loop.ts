@@ -4,6 +4,7 @@ import type { Gate } from "./gate.ts";
 import type { Solver, Proposal } from "./dream.ts";
 import type { Drafter, TaskEnd } from "./reflect.ts";
 import type { Route } from "./auth/accounts.ts";
+import type { Brain } from "./brain/brain.ts"; import { act, TOOL_GUIDE, type ActEvents, type ActResult } from "./act.ts"; import type { OrganRegistry } from "./organs/registry.ts"; import { brainFor } from "./brain/sources.ts"; import { MusubiBrain } from "./brain/musubi.ts";
 export interface Msg { role: "system" | "user" | "assistant"; content: string }
 export interface Loop { turn(history: Msg[]): Promise<string> }
 
@@ -20,20 +21,20 @@ export class ModelLoop implements Loop, Solver, Drafter {
   }
   private router?: (ref: string) => Route;
   setRouter(r: (ref: string) => Route) { this.router = r; }
-  private target(): { base: string; model: string; key?: string } {
-    if (this.router && this.model.includes("/")) { const r = this.router(this.model); return { base: r.base, model: r.model, key: r.key }; }
-    return { base: this.base, model: this.model, key: process.env.ELAKYN_API_KEY };
+  /** The brain for the current model: a Musubi placeholder, a routed account (BYOK or free), or ELAKYN_BASE_URL. */
+  brain(): Brain {
+    if (this.model.startsWith("musubi/")) return new MusubiBrain(this.model.slice(7));
+    if (this.router && this.model.includes("/")) return brainFor(this.router(this.model));
+    return brainFor({ provider: "env", model: this.model, base: this.base, key: process.env.ELAKYN_API_KEY });
   }
-  private headers(key?: string): Record<string, string> { return key ? { "content-type": "application/json", authorization: `Bearer ${key}` } : { "content-type": "application/json" }; }
   private system(skills: string[]) { return KIN_SYSTEM + (skills.length ? "\n\nSkills you have learned:\n- " + skills.join("\n- ") : ""); }
+  /** Gate the brain's host (a brain with no host, like the Musubi placeholder, makes no call). */
+  private async reach(b: Brain, quiet = false) { return !b.base || (await this.gate.check({ t: "network", url: b.base }, { quiet })); }
   private async call(messages: Msg[], quiet: boolean): Promise<string | null> {
-    const t = this.target();
-    if (!(await this.gate.check({ t: "network", url: t.base }, { quiet }))) return null;
-    this.core.journal("model.call", { model: this.model, idle: quiet });
-    const r = await fetch(`${t.base}/chat/completions`, { method: "POST", redirect: "error", headers: this.headers(t.key),
-      body: JSON.stringify({ model: t.model, messages }) });
-    if (!r.ok) throw new Error(`model answered ${r.status}`);
-    const j: any = await r.json(); return j.choices?.[0]?.message?.content ?? "";
+    const b = this.brain();
+    if (!(await this.reach(b, quiet))) return null;
+    this.core.journal("model.call", { model: this.model, source: b.source, idle: quiet });
+    return (await b.chat({ messages })).content;
   }
   async turn(history: Msg[]) {
     return (await this.call([{ role: "system", content: this.system(this.skills()) }, ...history], false)) ?? "I wasn't allowed to reach the model, so I'll stay quiet.";
@@ -41,19 +42,23 @@ export class ModelLoop implements Loop, Solver, Drafter {
   /** Same as turn(), but hands each piece of text to onToken as it arrives (for the TUI). */
   /** signal: the TUI's esc. Aborting ends the stream; what arrived so far is returned. */
   async stream(history: Msg[], onToken: (t: string) => void, signal?: AbortSignal): Promise<string> {
-    const t = this.target();
-    if (!(await this.gate.check({ t: "network", url: t.base }))) { const m = "I wasn't allowed to reach the model, so I'll stay quiet."; onToken(m); return m; }
-    this.core.journal("model.call", { model: this.model, idle: false, stream: true });
-    const r = await fetch(`${t.base}/chat/completions`, { method: "POST", redirect: "error", headers: this.headers(t.key),
-      body: JSON.stringify({ model: t.model, stream: true, messages: [{ role: "system", content: this.system(this.skills()) }, ...history] }), signal });
-    if (!r.ok || !r.body) throw new Error(`model answered ${r.status}`);
-    let out = "", buf = ""; const dec = new TextDecoder();
-    try { for await (const chunk of r.body as any) {
-      buf += dec.decode(chunk, { stream: true }); const lines = buf.split("\n"); buf = lines.pop()!;
-      for (const l of lines) { const d = l.replace(/^data: ?/, "").trim(); if (!d || d === "[DONE]") continue;
-        try { const t = JSON.parse(d).choices?.[0]?.delta?.content; if (t) { out += t; onToken(t); } } catch {} }
-    } } catch (e: any) { if (!signal?.aborted) throw e; this.core.journal("model.stopped", { model: this.model, chars: out.length }); }
-    return out;
+    const b = this.brain();
+    if (!(await this.reach(b))) { const m = "I wasn't allowed to reach the model, so I'll stay quiet."; onToken(m); return m; }
+    this.core.journal("model.call", { model: this.model, source: b.source, idle: false, stream: true });
+    let got = ""; const tok = (t: string) => { got += t; onToken(t); };
+    try { const r = await b.chat({ messages: [{ role: "system", content: this.system(this.skills()) }, ...history], onToken: tok, signal });
+      if (r.finish === "aborted") this.core.journal("model.stopped", { model: this.model, chars: r.content.length }); return r.content; }
+    catch (e: any) { if (!signal?.aborted) throw e; this.core.journal("model.stopped", { model: this.model, chars: got.length }); return got; }
+  }
+  /** A turn that can use tools: the model asks, the registry routes by capability, the Gate decides. The model's host
+   *  is checked once per turn; every tool call is checked on its own. */
+  async act(history: Msg[], registry: OrganRegistry, events: ActEvents = {}, signal?: AbortSignal): Promise<ActResult> {
+    const b = this.brain();
+    if (!(await this.reach(b))) { const m = "I wasn't allowed to reach the model, so I'll stay quiet."; events.onToken?.(m, 0); return { content: m, messages: [], steps: 0, calls: 0, stopped: "done" }; }
+    this.core.journal("model.call", { model: this.model, source: b.source, idle: false, stream: true, tools: registry.tools().length });
+    const r = await act({ brain: b, messages: [{ role: "system", content: this.system(this.skills()) + "\n\n" + TOOL_GUIDE }, ...history], registry, core: this.core, signal, events });
+    if (r.stopped === "aborted") this.core.journal("model.stopped", { model: this.model, chars: r.content.length });
+    return r;
   }
   get modelName() { return this.model; }
   /** Switch the model she thinks with (journaled). */

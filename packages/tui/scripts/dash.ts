@@ -5,7 +5,7 @@ const t = await createTestRenderer({ width: 110, height: 30 }); const gates: (()
 const app: App = new App(t.renderer, { onSubmit: (s, th) => { app.say("you", s, th); const r = app.say("kin", "", th); app.busy(th === "main" ? "writing" : "running tests", th);
   return new Promise<void>(res => gates.push(() => { r.done(); app.busy(undefined, th); res(); })); } });
 app.setStatus({ model: "kimi-k3.1 · opencode go", memory: 128, grants: 3 });
-app.setSpools([{ id: "opencode", state: "busy" }, { id: "hermes", state: "idle" }, { id: "openclaw", state: "idle" }]);
+app.setAbilities([{ name: "edit files", state: "ok" }, { name: "search", state: "ok" }, { name: "run commands", state: "ok" }, { name: "web search", state: "idle" }]);
 const cells = async () => { await t.flush(); const f = t.captureSpans();
   return { cols: f.cols, rows: f.rows, lines: f.lines.map(l => l.spans.map(s => ({ t: s.text, fg: [s.fg.r, s.fg.g, s.fg.b], bg: [s.bg.r, s.bg.g, s.bg.b], b: (s.attributes & 1) ? 1 : 0 }))) }; };
 if (which === "home") {
