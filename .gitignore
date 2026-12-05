@@ -3,6 +3,8 @@ node_modules/
 target/
 dist/
 *.tsbuildinfo
+__pycache__/
+*.pyc
 # secrets: never commit these
 .env
 .env.*

@@ -41,7 +41,7 @@ export function secretPaths(home = homedir(), kinHome = process.env.ELAKYN_HOME 
   return [kinHome, ".ssh", ".aws", ".gnupg", ".kube", ".azure", ".config/gcloud", ".config/gh", ".docker/config.json", ".netrc", ".npmrc", ".pypirc",
     ".git-credentials", ".config/git/credentials", ".password-store", ".local/share/keyrings", "Library/Keychains", ".config/op", ".vault-token",
     ".terraform.d/credentials.tfrc.json", ".cargo/credentials.toml", ".gem/credentials", ".config/hub", ".claude.json", ".codex/auth.json",
-    ".grok/credentials.json", ".gemini/oauth_creds.json", "Library/Application Support/Google/Chrome", ".config/google-chrome",
+    ".grok/credentials.json", ".gemini/oauth_creds.json", ".hermes/auth.json", ".hermes/.env", "Library/Application Support/Google/Chrome", ".config/google-chrome",
     "Library/Application Support/Firefox", ".mozilla"].map(p => (isAbsolute(p) ? p : join(home, p)));
 }
 // Inside the project, the files that make git or a harness run a program on its own (GitSpawn, hooks): read-only always.

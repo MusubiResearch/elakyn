@@ -1,0 +1,23 @@
+Elakyn, by Musubi Research (Vektra Industries)
+
+This product is written from scratch. The projects below are credited because Elakyn works with them
+or learned from them. No source code from them is copied into this repository unless a line below says so.
+
+Hermes Agent (https://github.com/NousResearch/hermes-agent)
+  Copyright (c) 2025 Nous Research. MIT License.
+  Kin's Hermes organ (packages/kin/organs/hermes_host.py, packages/kin/src/organs/hermes.ts) imports
+  Hermes Agent's tool registry from the user's own Hermes install at run time and calls its file and
+  terminal tools. Hermes is not bundled or vendored here; the host is original code that uses its public
+  registry API (tools.registry.registry, dispatch, get_definitions).
+
+OpenCode (https://opencode.ai)
+  MIT License. Driven as a spool over the Agent Client Protocol; no code copied.
+
+Agent Client Protocol (https://agentclientprotocol.com)
+  Apache License 2.0. Elakyn implements the protocol; no code copied.
+
+bubblewrap (https://github.com/containers/bubblewrap)
+  LGPL-2.0-or-later. Used as an external program when installed on the user's machine; not bundled.
+
+Ideas (not code) were also taken from the public code and docs of OpenClaw, pi, Goose, Codex CLI and
+Grok Build (MIT or Apache-2.0). Thank you to all of them.

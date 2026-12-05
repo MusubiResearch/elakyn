@@ -4,7 +4,8 @@ import { spawnSync } from "node:child_process";
 import { AGENTS, agent, findAgents } from "./agents.ts";
 import { c, mark, say, ttyIO, type IO } from "./term.ts";
 
-const onPath = (bin: string) => spawnSync("sh", ["-c", 'command -v "$1"', "sh", bin], { stdio: "ignore" }).status === 0;
+// env passed explicitly: Bun doesn't hand a child a PATH changed at runtime unless it's given
+const onPath = (bin: string) => spawnSync("sh", ["-c", 'command -v "$1"', "sh", bin], { stdio: "ignore", env: process.env }).status === 0;
 
 export function spoolList(): number {
   for (const f of findAgents()) console.log(`  ${f.path ? mark.ok() : mark.none()} ${f.id.padEnd(9)} ${f.path ? `${f.version ?? ""}  ${c.dim(f.path)}` : c.dim(f.note ?? "not installed · elakyn spool add " + f.id)}`);

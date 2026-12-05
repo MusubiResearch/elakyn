@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+- **Organs (One Body, Sprint 1):** Kin can now use another harness's tools as part of herself instead of running it as a separate agent. An organ offers tools only (`list_tools`, `call_tool`, `health`), each tagged edit, search, shell, web, media or other, and Kin picks one by what it does, never by brand. Every call goes through her Gate first and runs inside the fence. A missing or broken organ just means fewer tools; nothing else stops working. Not wired into the terminal app yet.
+- **Hermes tools as an organ:** Kin runs Hermes Agent's file tools (read, write, patch, search) and its terminal with Hermes's own loop, memory, skills, cron, delegation, browser, messaging and MCP left out. Every terminal command goes to Kin's Gate, not only the ones Hermes thinks are risky. The organ starts with no network. Web search, page reading and image analysis are ready but off until Kin can hand over keys. See `docs/research/organ-audit-hermes.md` for all 60 Hermes tools and why each was kept, adapted or dropped.
+- The fence now also hides `~/.hermes/auth.json` and `~/.hermes/.env`.
+- `elakyn spool add` finds npm correctly when your PATH changes while Elakyn runs.
+
 ## v0.9.0 "Threaded" · 2026-12-04
 - **One-line install, checked:** `curl -fsSL https://elakyn.musubiresearch.com/install.sh | bash` now installs a single prebuilt binary, with no Bun, Node or git needed. Every download is checked against the release's `SHASUMS256.txt`, and a mismatch installs nothing. The new binary has to answer `--version` before it's used, the switch to it is atomic, and `--rollback` goes back. Builds cover macOS (arm64, x64), Linux (x64, arm64), musl, and CPUs without AVX2. The old clone-and-run path is still there as `--from-source`.
 - **`elakyn setup`:** a short first run with your name, a model provider (into your keychain), a fence check, and the agents it found. Run it again any time, and press Esc to skip.
