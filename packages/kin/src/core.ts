@@ -8,7 +8,9 @@ export type Status = "committed" | "quarantined" | "contested" | "revoked" | "su
 export interface Tag { spool: string; spoolVersion: string; thread: string; mission: string; at: string; journalRef: string }
 export interface Item { key: string; kind: Kind; content: string; hash: string; tag: Tag; status: Status }
 export type Verdict = { v: "committed" } | { v: "duplicate" } | { v: "quarantined"; why: string } | { v: "contested"; existing: string };
-export type Effect = { t: "read" | "write"; path: string } | { t: "exec"; cmd: string } | { t: "network"; url: string } | { t: "spend"; cents: number } | { t: "send"; to: string };
+export type Effect = { t: "read" | "write"; path: string } | { t: "exec"; cmd: string } | { t: "network"; url: string } | { t: "spend"; cents: number } | { t: "send"; to: string }
+  /** Starting her tools in a folder: the Gate asks once per folder (once, always or deny) before any organ starts there. */
+  | { t: "trust"; dir: string };
 export type Decision = { d: "allow" } | { d: "ask"; why: string } | { d: "deny"; why: string };
 export interface Entry { seq: number; at: string; kind: string; body: unknown; prev: string; hash: string }
 
@@ -77,6 +79,7 @@ export class DevCore implements CoreBridge {
       if (e.t === "write" && isExecConfig(relative(this.workspace, e.path))) return { d: "ask", why: "changes what runs automatically" };
       return { d: "allow" };
     }
+    if (e.t === "trust") return { d: "ask", why: "untrusted folder" };
     return { d: "ask", why: { exec: "runs a command", network: "network access", spend: "spends money", send: "speaks for you" }[e.t] };
   }
 }

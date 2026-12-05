@@ -20,6 +20,9 @@ export interface OrganTool {
   capability: Capability;
   /** Kin-side, never the organ's word: turns arguments into effects for the Gate. Throws to refuse the call. */
   plan(args: Record<string, unknown>, cwd: string): CallPlan;
+  /** The audit's verdict on this tool (docs/research/organ-audit-hermes.md): kept as it is, or adapted with Kin's rules
+   *  on top; note says how. Shown in /status details. */
+  audit?: "keep" | "adapt"; note?: string;
 }
 
 export interface ToolOutput { ok: boolean; text: string }
@@ -36,8 +39,13 @@ export interface OrganHealth {
 }
 
 export interface Organ {
-  /** Internal id for the journal. Never shown to the user and never used to route. */
+  /** Internal id for the journal and the provenance views (/status, an expanded tool row). Never used to route, and
+   *  never in the chat text or the sidebar. */
   readonly id: string;
+  /** The fence it was started in, once started: which sandbox and mode. Recorded in the journal with every call. */
+  readonly fence?: { backend: string; mode: string };
+  /** Its version as it reports it once started (for Hermes, what its own package metadata says). */
+  readonly version?: string;
   start(): Promise<void>;
   list_tools(): Promise<OrganTool[]>;
   /** Raw and ungated. Only the registry calls this, after the Gate said yes. */

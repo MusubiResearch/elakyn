@@ -23,7 +23,7 @@ writeFileSync(join(outside, "keep.txt"), "mine");
 const core = new DevCore(ws); const asked: Effect[] = []; const answers: Answer[] = [];
 const gate = new Gate(core, { async ask(e) { asked.push(e); return answers.shift() ?? "deny"; } });
 const organ = new HermesOrgan({ cwd: ws, core, python, state, sandbox: { mode: "workspace" }, hermesSrc: process.env.ELAKYN_HERMES_SRC });
-const reg = new OrganRegistry({ core, gate, cwd: ws }); reg.add(organ);
+const reg = new OrganRegistry({ core, gate, cwd: ws, askTrust: false }); reg.add(organ);
 try {
   await reg.start();
   const h = (await reg.health()).hermes;

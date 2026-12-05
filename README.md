@@ -66,7 +66,7 @@ elakyn update           # newest on your channel (stable or next)
 elakyn --help           # everything else
 ```
 
-Inside, `/connect` adds a provider, `/opencode` starts the OpenCode spool, `/sandbox` shows or changes the fence, and `ctrl+p` opens everything else.
+Inside, `/connect` adds a provider, `/status` shows what's working and what Kin is built on, `/sandbox` shows or changes the fence, and `ctrl+p` opens everything else.
 
 📖 **[Install →](docs/install.md)** · **[Configuration →](docs/configuration.md)** · **[Architecture →](docs/architecture.md)** · **[Security model →](docs/security-model.md)** · **[Roadmap →](docs/roadmap.md)**
 
@@ -100,9 +100,15 @@ Elakyn runs other agents on your machine, so safety is the product. To report a 
 
 Musubi (結び) means a knot. In Shinto, musubi is the force that brings things into being and binds them together. Elakyn ties many agents into one pattern that stays yours, so it fits. Kin wears it too: the red cord on her obi is tied in an awaji knot, the kind used for bonds meant to last. Musubi Research is the open research lab of Vektra Industries.
 
-## Credits
+## Trust and credits
 
-Built from scratch. We studied the public code and docs of OpenCode, Hermes Agent, OpenClaw, pi, Goose, Codex CLI and Grok Build (all MIT or Apache-2.0) for ideas, and copied no code. Thank you to all of them.
+You talk to one assistant, Kin, but she isn't hiding what she runs on. Her tools come from open-source agents, and you can always see which:
+
+- **Folder trust.** Before Kin's tools start in a folder you haven't trusted, her Gate asks once: Allow once (this launch), Always (remembered in `~/.elakyn/trusted.json`, Kin's own state, never an agent's), or Deny (chat keeps working, with no tools, and no agent process starts). If files that make tools run code on their own appear there later, she asks again. `/trust revoke` in the app or `elakyn trust --revoke` in a shell forgets it.
+- **Built on.** `/status` lists each open-source part with its licence, its installed version (for an editable Hermes install, the source commit), its source link, what it gives Kin and whether it's running: today [Hermes Agent](https://github.com/NousResearch/hermes-agent) (MIT) for file editing, project search, commands and web search; [OpenCode](https://github.com/sst/opencode) (MIT), installable but not yet driven as a part of Kin; and the fence, [bubblewrap](https://github.com/containers/bubblewrap) (LGPL-2.0-or-later) or macOS Seatbelt. Every value is read live from the install or the running part. `/status details` lists the actual tools behind each ability (`write_file`, `patch`, `terminal`...) and whether each was kept as it is or adapted with Kin's rules on top, per [the audit](docs/research/organ-audit-hermes.md).
+- **Per step.** Expand a tool row (`ctrl+o`) to see which part ran it, from the journal entry the call left: for example `via Hermes Agent, fenced (bwrap), 0.6s · journal #42`. Folded rows stay one clean line.
+
+Hermes Agent and the other agents aren't bundled: Kin uses them from your own install. Elakyn's own code was written from scratch; we also studied the public code and docs of OpenClaw, pi, Goose, Codex CLI and Grok Build for ideas, and copied no code. [NOTICE](NOTICE) has the full credits. Thank you to all of them.
 
 ---
 

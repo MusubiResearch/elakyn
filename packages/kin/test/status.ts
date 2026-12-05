@@ -45,7 +45,7 @@ const m = await startMockModel(() => ({ text: "hi" }), { models: ["mock-model"] 
 const modelsSeen = () => m.seen.filter(s => s.path.endsWith("/models")).length;
 const brainAt = (base: string, model = "mock-model", key?: string) => () => new OpenAICompatBrain({ provider: "local", model, base, key, source: "free" });
 
-const organ = new StandIn(); const reg = new OrganRegistry({ core, gate, cwd: "/ws" }); reg.add(organ, { edit: 10, search: 10, shell: 10, web: 10 }); await reg.start();
+const organ = new StandIn(); const reg = new OrganRegistry({ core, gate, cwd: "/ws", askTrust: false }); reg.add(organ, { edit: 10, search: 10, shell: 10, web: 10 }); await reg.start();
 const base = (o: Partial<StatusInput> = {}): StatusInput => ({ brain: brainAt(m.url), registry: reg, sandbox: { mode: "workspace", detected: { backend: "bwrap", detail: "Linux bubblewrap" } },
   web: { keySaved: false }, memory: core, ...o });
 
@@ -58,9 +58,9 @@ const base = (o: Partial<StatusInput> = {}): StatusInput => ({ brain: brainAt(m.
   assert.match(row(rows, "brain").line, /^free · mock-model · reachable at 127\.0\.0\.1:\d+$/);
   assert.ok(organ.healthCalls > h0, "status asked the organ for its health"); assert.equal(modelsSeen(), s0 + 1, "status pinged the model's host once");
   assert.equal(row(rows, "web").status, "warn"); assert.match(row(rows, "web").line, /^off/); // no provider chosen
-  assert.match(row(rows, "edit").via!, /^Hermes Agent \(MIT\), running fenced$/); // details only
+  assert.match(row(rows, "edit").via!, /^Hermes Agent, running fenced$/); // details only
   noOrganNames(rows, "all up");
-  assert.deepEqual(await underneath(reg), ["Edit, search, shell: provided by Hermes Agent (MIT), running fenced"]); }
+  assert.deepEqual(await underneath(reg), ["Edit, search, shell: provided by Hermes Agent, running fenced"]); }
 
 // ---- 2. the organ goes down: edit, search and shell flip to down, and still name no organ
 { organ.alive = false;
@@ -69,10 +69,10 @@ const base = (o: Partial<StatusInput> = {}): StatusInput => ({ brain: brainAt(m.
   assert.equal(row(rows, "brain").status, "ok"); // nothing else broke
   assert.match(row(rows, "edit").via!, /Hermes tools stopped \(exit 137\)/); // the raw reason is kept for details
   noOrganNames(rows, "organ down");
-  assert.match((await underneath(reg))[0], /^Hermes Agent \(MIT\): not running \(Hermes tools stopped/); }
+  assert.match((await underneath(reg))[0], /^Hermes Agent: not running \(Hermes tools stopped/); }
 
 // ---- 3. a fresh, unfenced organ: ready, but a warning
-{ const o2 = new StandIn(); o2.fenced = false; const r2 = new OrganRegistry({ core, gate, cwd: "/ws" }); r2.add(o2); await r2.start();
+{ const o2 = new StandIn(); o2.fenced = false; const r2 = new OrganRegistry({ core, gate, cwd: "/ws", askTrust: false }); r2.add(o2); await r2.start();
   const rows = await abilities(base({ registry: r2, sandbox: { mode: "off", detected: { backend: "bwrap", detail: "Linux bubblewrap" } } }));
   for (const id of ["edit", "search", "shell"]) { assert.equal(row(rows, id).status, "warn"); assert.match(row(rows, id).line, /not fenced/); assert.match(row(rows, id).fix!, /\/sandbox workspace/); }
   assert.equal(row(rows, "fence").status, "warn"); assert.match(row(rows, "fence").line, /^off/); noOrganNames(rows, "unfenced");

@@ -9,7 +9,8 @@ export const SLASH: Slash[] = [
   { name: "model", hint: "switch the model she thinks with", args: "[name]" }, { name: "theme", hint: "ink (clean) or loom (indigo)", args: "[ink|loom]" }, { name: "new", hint: "start a separate thread", args: "<name>" },
   { name: "resume", hint: "bring back an earlier session" }, { name: "dashboard", hint: "every thread at once" }, { name: "fork", hint: "branch this thread into a peer", args: "[name]" },
   { name: "rename", hint: "retitle this session", args: "<title>" }, { name: "web", hint: "how she searches the web", args: "[tavily | searxng <url> | off]" }, { name: "status", hint: "what's working and what isn't (add details for more)" },
-  { name: "grants", hint: "standing permissions" }, { name: "sandbox", hint: "the fence my tools run in", args: "[workspace|read-only|strict|off]" }, { name: "revoke", hint: "she asks again for everything" }, { name: "skills", hint: "learned and waiting on you" },
+  { name: "grants", hint: "standing permissions" }, { name: "sandbox", hint: "the fence my tools run in", args: "[workspace|read-only|strict|off]" }, { name: "revoke", hint: "forget standing permissions" },
+  { name: "trust", hint: "this folder's trust: see it, answer it, or forget it", args: "[revoke]" }, { name: "skills", hint: "learned and waiting on you" },
   { name: "adopt", hint: "keep a skill she proposed", args: "<skill>" }, { name: "reject", hint: "drop a skill she proposed", args: "<skill>" },
   { name: "wrong", hint: "teach her what the right answer was", args: "<what>" }, { name: "quit", hint: "check the journal, then exit" },
 ];

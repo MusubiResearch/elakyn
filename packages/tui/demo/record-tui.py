@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Record the real Elakyn TUI doing one tool-using turn and then /status, with asciinema, driven by keystrokes through a pty.
+"""Record the real Elakyn TUI: the folder-trust card, one tool-using turn, an expanded tool row with its provenance, and
+then /status with its "Built on" section. Recorded with asciinema, driven by keystrokes through a pty.
 
 What is real: the Elakyn terminal app (bun src/main.ts), Kin's loop, her Gate and its approval cards, her tools (the
-Hermes organ's real file and terminal tools) inside bubblewrap, and /status, whose rows come from live checks. What is
+Hermes organ's real file and terminal tools) inside bubblewrap, the provenance line on the expanded row (read from the
+journal), and /status, whose rows and "Built on" values come from live checks. What is
 not: the model. It is a scripted MOCK server (packages/kin/demo/mock-model-server.ts) and says so on screen
 ("[mock model]", model "MOCK-scripted-model").
 
@@ -21,7 +23,7 @@ import fcntl, os, pty, select, shutil, struct, subprocess, sys, tempfile, termio
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 OUT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "elakyn-tui.cast")
-COLS, ROWS = 120, 34
+COLS, ROWS = 120, 46  # tall enough for the whole /status card, "Built on" included
 
 home = tempfile.mkdtemp(prefix=".elakyn-demo-", dir=os.path.expanduser("~"))  # a fresh Kin home, under $HOME (the fence has its own /tmp)
 proj = os.path.join(home, "weave-demo"); os.makedirs(os.path.join(proj, "notes"))
@@ -47,7 +49,7 @@ pid, fd = pty.fork()
 if pid == 0:
     os.chdir(proj)
     os.execvpe(sys.executable, [sys.executable, "-m", "asciinema", "rec", "--overwrite", "-q", "--cols", str(COLS), "--rows", str(ROWS),
-                                "-i", "2.5", "-t", "Elakyn: Kin uses her tools through one Gate, then /status (mock model)", "-c", f"bash -c \"{cmd}\"", OUT], env)
+                                "-i", "2.5", "-t", "Elakyn: folder trust, Kin's tools through one Gate, provenance, then /status (mock model)", "-c", f"bash -c \"{cmd}\"", OUT], env)
 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
 
 vt = pyte.Screen(COLS, ROWS); vstream = pyte.ByteStream(vt)
@@ -73,15 +75,22 @@ ok = True
 pump(9)                                   # banner, then the launch screen
 typ("Write a short sprint plan into notes/plan.md, then show it to me.")
 pump(1.2); os.write(fd, b"\r")
-ok &= wait_for("Needs your OK", 25)       # the model's own host (the mock on 127.0.0.1)
+ok &= wait_for("Trust this folder?", 40)  # the Gate asks once before her tools start in this folder
+pump(4.5); os.write(fd, b"o")             # allow once: this launch only
+ok &= wait_for("reach http", 60)          # the model's own host (the mock on 127.0.0.1)
 pump(2.5); os.write(fd, b"a")             # always: it's this machine
 ok &= wait_for("cat notes/plan.md", 60)   # Hermes wrote the file without asking (inside the project); now the command asks
 pump(3.5); os.write(fd, b"o")             # allow once
 ok &= wait_for("Done.", 60)
-pump(4)
-typ("/status"); pump(0.8); os.write(fd, b"\r")   # what's working and what isn't, from live checks
-ok &= wait_for("What I can do", 30)
-pump(7)                                   # hold on the card: this is the last frame
+pump(3)
+os.write(fd, b"\x0f")                     # ctrl+o: expand the tool rows; each shows which part ran it
+ok &= wait_for("via Hermes Agent", 15)
+pump(5)
+os.write(fd, b"\x0f"); pump(1)            # fold them again
+typ("/status"); pump(0.8); os.write(fd, b"\r")   # what's working, and what Kin is built on, from live checks
+ok &= wait_for("Built on", 30)
+ok &= wait_for("ELAKYN", 10)
+pump(8)                                   # hold on the card: this is the last frame
 # stop the recording with the app still on screen: kill everything under asciinema (the app, its tools), so the app never
 # gets to clear the screen, and asciinema closes the file on its own
 def descendants(root):

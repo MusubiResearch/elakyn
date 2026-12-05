@@ -16,7 +16,7 @@ export async function spoolAdd(id: string | undefined, io: IO = ttyIO(), run = (
   const a = id ? agent(id) : undefined;
   if (!a) { console.log(`Which one? ${AGENTS.map(x => x.id).join(", ")}\n  elakyn spool add <agent>`); return id ? 1 : 0; }
   const have = findAgents().find(f => f.id === a.id);
-  if (have?.path) { say(`${a.name} is already here: ${have.version ?? "installed"} at ${have.path}.${a.spool ? " Hand it work with /opencode <task>." : ""}`); return 0; }
+  if (have?.path) { say(`${a.name} is already here: ${have.version ?? "installed"} at ${have.path}.${a.drives ? ` I use its tools for ${a.drives}.` : " I don't drive it yet; /status in the app shows where it stands."}`); return 0; }
   if (a.needs && !onPath(a.needs)) { say(`${a.name} installs with ${a.needs}, which isn't on your PATH. Install Node.js 22 or newer, then run this again.`); return 1; }
   say(`${a.name} has its own installer. This is the command its makers publish:`);
   console.log(`\n      ${c.bold(a.install)}\n`);
@@ -27,7 +27,7 @@ export async function spoolAdd(id: string | undefined, io: IO = ttyIO(), run = (
   const code = run(a.install);
   if (code !== 0) { say(`The ${a.name} installer stopped (exit ${code}). Nothing of mine changed.`); return code; }
   const now = findAgents().find(f => f.id === a.id);
-  say(now?.path ? `${a.name} ${now.version ?? ""} is ready.${a.spool ? " Hand it work with /opencode <task>." : " I'll drive it as a spool in a later release; for now it sits alongside me."}`
+  say(now?.path ? `${a.name} ${now.version ?? ""} is ready.${a.drives ? ` I use its tools for ${a.drives}.` : " I don't drive it yet; it joins as a part of me in a later release, and /status in the app shows where it stands."}`
     : `${a.name} installed. Open a new terminal so it's on your PATH, then run elakyn doctor.`);
   return 0;
 }

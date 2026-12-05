@@ -33,7 +33,8 @@ if (cmd === "--help" || cmd === "-h" || cmd === "help") { console.log(`elakyn ${
 
   elakyn setup                a short first run: your name, a provider, the fence, what Kin runs on
   elakyn doctor [--json]      what Kin can do right now, then this install; exits 1 if the install needs fixing
-         [--details] [--offline]   which part provides each ability · don't ping the model
+         [--details] [--offline]   the tools behind each ability · don't ping the model
+  elakyn trust [--revoke [dir] | --revoke --all]   folders Kin's tools may start in without asking
   elakyn spool add <agent>    install opencode, claude, codex, grok or hermes with its own installer (asks first)
   elakyn update [--channel stable|next] [version] [--rollback]
   elakyn uninstall [--keep-data | --yes]
@@ -57,6 +58,7 @@ if (cmd === "sessions" || cmd === "export") {
 if (cmd === "auth" || cmd === "models") exit(await (await import("./cli/auth.ts")).authCommand(argv));
 if (cmd === "doctor") exit(await (await import("./cli/doctor.ts")).doctorCommand(argv));
 if (cmd === "setup") exit(await (await import("./cli/setup.ts")).setupCommand(argv));
+if (cmd === "trust") exit((await import("./cli/trust.ts")).trustCommand(argv));
 if (cmd === "spool" || cmd === "spools") exit(await (await import("./cli/spool.ts")).spoolCommand(argv));
 if (cmd === "update" || cmd === "upgrade") exit(await (await import("./cli/update.ts")).updateCommand(argv));
 if (cmd === "uninstall") exit(await (await import("./cli/update.ts")).uninstallCommand(argv));

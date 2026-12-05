@@ -5,8 +5,8 @@ import { createCliRenderer } from "@opentui/core"; import { join, relative, reso
 import { App, type Slash } from "./app.ts"; import { applyTheme, palettes, theme } from "./theme.ts"; import { writeFileSync, mkdirSync } from "node:fs";
 import { DiskCore, defaultHome, ModelLoop, Gate, wake, Idle, dreamJob, SkillStore, reflectJob, tidyJob, prepJob, SessionStore, ago, type Msg,
   Accounts, Catalog, defaultKeyring, clean, hasSecret, redactSecrets, modeFrom, describeSandbox, detectSandbox, MODES, type SandboxMode,
-  WebAccess, WEB_PROVIDERS, loadWebChoice, saveWebChoice, webKeyId, checkSecret } from "../../kin/src/index.ts";
-import { Body, kinTurn, showStatus } from "./body.ts"; import { SLASH } from "./commands.ts";
+  WebAccess, WEB_PROVIDERS, loadWebChoice, saveWebChoice, webKeyId, checkSecret, TrustStore } from "../../kin/src/index.ts";
+import { Body, kinTurn, showStatus, trustQuestion } from "./body.ts"; import { SLASH } from "./commands.ts";
 import { realpathSync } from "node:fs";
 import { SHORT } from "./version.ts";
 
@@ -29,12 +29,15 @@ const core = new DiskCore(process.cwd()); const skills = new SkillStore(defaultH
 let app!: App;
 // the gate's question in plain words: what she wants to do on top, the exact effect underneath
 const plain = (e: any) => e.t === "read" ? `read ${relative(process.cwd(), e.path) || e.path}` : e.t === "write" ? `change ${relative(process.cwd(), e.path) || e.path}`
-  : e.t === "exec" ? `run ${e.cmd}` : e.t === "network" ? `reach ${e.url}` : e.t === "spend" ? `spend $${(e.cents / 100).toFixed(2)}` : e.t === "send" ? `send to ${e.to}` : JSON.stringify(e);
+  : e.t === "trust" ? `trust ${e.dir}` : e.t === "exec" ? `run ${e.cmd}` : e.t === "network" ? `reach ${e.url}` : e.t === "spend" ? `spend $${(e.cents / 100).toFixed(2)}` : e.t === "send" ? `send to ${e.to}` : JSON.stringify(e);
 const reason = (why: string) => ({ "outside workspace": "That's outside this workspace, so I'm asking first.", "network access": "That uses the network, so I'm asking first.",
   "runs a command": sandboxMode !== "off" && detectSandbox().backend !== "none" ? `It runs a command, fenced by the ${sandboxMode} sandbox.` : "It runs a command on your machine.", "spends money": "It spends money.", "speaks for you": "It speaks for you.",
-  "may hold secrets": "That file may hold secrets, so I'm asking first.", "changes what runs automatically": "That file decides what runs on its own (hooks, tools, configs), so I'm asking first." } as Record<string, string>)[why] ?? why;
+  "untrusted folder": "This folder isn't trusted yet.", "may hold secrets": "That file may hold secrets, so I'm asking first.", "changes what runs automatically": "That file decides what runs on its own (hooks, tools, configs), so I'm asking first." } as Record<string, string>)[why] ?? why;
 const project = (() => { try { return realpathSync(process.cwd()); } catch { return process.cwd(); } })();
-const gate = new Gate(core, { ask: (e, why) => app.ask(plain(e), `I'd like to ${plain(e)}. ${reason(why)}`) }, join(defaultHome(), "grants.json"), { project }); // grants stay with this project
+// folder trust is the Gate's too: before her tools start in a folder you haven't trusted, the card asks once
+const trustAsk = (e: { dir: string }, why: string) => { const q = trustQuestion(e.dir, why, sandboxMode, detectSandbox().backend); return app.ask(q.what, q.why, { mark: q.mark }); };
+const trust = new TrustStore(defaultHome()); // "always" answers live in Kin's own ~/.elakyn/trusted.json, never in an organ's state
+const gate = new Gate(core, { ask: (e, why) => e.t === "trust" ? trustAsk(e, why) : app.ask(plain(e), `I'd like to ${plain(e)}. ${reason(why)}`) }, join(defaultHome(), "grants.json"), { project, trust }); // grants stay with this project
 // the OS fence her tools run in: workspace (default), read-only, strict, or off. Env wins for one launch; /sandbox saves it.
 let sandboxMode: SandboxMode = (() => { try { return modeFrom(process.env.ELAKYN_SANDBOX ?? prefs.sandbox); } catch { return "workspace"; } })();
 const saveSandbox = (m: SandboxMode) => { try { mkdirSync(defaultHome(), { recursive: true }); prefs = { ...prefs, sandbox: m }; writeFileSync(prefsPath, JSON.stringify(prefs, null, 2)); } catch {} };
@@ -110,7 +113,8 @@ app = new App(r, {
     if (cmd === "/sandbox") return sandbox(arg);
     if (cmd === "/web") return web(arg);
     if (cmd === "/grants") { app.say("note", gate.list().join("\n") || "No standing grants."); return; }
-    if (cmd === "/revoke") { gate.revoke(); app.say("note", "All grants revoked."); return refresh(); }
+    if (cmd === "/revoke") { gate.revoke(); app.say("note", "All grants revoked. /trust revoke also forgets this folder's trust."); return refresh(); }
+    if (cmd === "/trust") return trustCmd(arg);
     if (cmd === "/skills") { app.say("note", `active: ${skills.active.map(s => s.name).join(", ") || "none"}\nwaiting: ${skills.pending.map(s => s.name).join(", ") || "none"}`); return; }
     if (cmd === "/adopt" || cmd === "/reject") {
       const ok = cmd === "/adopt" ? skills.adopt(arg) : skills.reject(arg); core.journal("decision.settled", { id: `skill:${arg}`, answer: cmd.slice(1) });
@@ -206,6 +210,22 @@ async function web(arg: string) {
   app.say("note", p === "off" ? "Web search is off." : `Web search: ${WEB_PROVIDERS[p as "tavily"].name}. Each search asks you before it reaches ${p === "tavily" ? "api.tavily.com" : url}.`);
 }
 
+// ---- /trust: this folder's trust, asked through the Gate. No argument: say where it stands, or ask now if it hasn't been
+// answered (or was refused this launch). revoke: forget it, stop her tools, and ask again next time.
+async function trustCmd(arg: string) {
+  const dir = process.cwd(), f = gate.folder(dir);
+  if (arg === "revoke" || arg === "--revoke") {
+    const had = gate.revokeFolder(dir); await body.reset(); toldWeaker = false; showAbilities();
+    app.say("note", had ? "I forgot this folder's trust and stopped my tools. I'll ask again before they start here." : "This folder wasn't trusted, so there was nothing to forget."); return;
+  }
+  if (arg) { app.say("note", "Use /trust to see or answer this folder's trust, or /trust revoke to forget it."); return; }
+  if (f.state === "always") { app.say("note", `This folder is trusted${f.at ? ` (since ${f.at.slice(0, 10)})` : ""}, kept in ${trust.where().replace(process.env.HOME ?? "\0", "~")}. /trust revoke forgets it.`); return; }
+  if (f.state === "once") { app.say("note", "This folder is trusted for this launch. I'll ask again next time; /trust revoke takes it back now."); return; }
+  if (f.state === "denied") gate.revokeFolder(dir); // you asked to be asked again
+  await body.reset(); toldWeaker = false; app.busy("getting my tools ready"); try { await body.start(); } finally { app.busy(undefined); } showAbilities();
+  app.say("note", body.ready ? "My tools are ready in this folder." : `I'll answer without tools: ${body.plain}`);
+}
+
 // ---- /status: what's working and what isn't, by ability, from live checks. The rows never name the parts underneath;
 // /status details adds which part provides each ability.
 const showAbilities = () => app.setAbilities(body.summary());
@@ -219,7 +239,8 @@ app.setCommands([
   { name: "Status", hint: "what's working and what isn't · /status", run: () => status(false, app.current) },
   { name: "Skills", hint: "what she's learned and what waits on you", run: () => note(`active: ${skills.active.map(s => s.name).join(", ") || "none"}\nwaiting: ${skills.pending.map(s => s.name).join(", ") || "none"}`) },
   { name: "Grants", hint: "standing permissions", run: () => note(gate.list().join("\n") || "No standing grants.") },
-  { name: "Revoke all grants", hint: "she asks again for everything", run: () => { gate.revoke(); note("All grants revoked."); refresh(); } },
+  { name: "Revoke all grants", hint: "standing permissions only", run: () => { gate.revoke(); note("All grants revoked."); refresh(); } },
+  { name: "Folder trust", hint: "see or answer it · /trust, /trust revoke", run: () => trustCmd("") },
   { name: "Search what you sent", hint: "↑ walks it too", run: () => app.historySearch() },
   { name: "Show all tool output", hint: "ctrl+o", run: () => app.toggleDetail() },
   { name: "Fold the plan", hint: "ctrl+t", run: () => app.togglePlan() },

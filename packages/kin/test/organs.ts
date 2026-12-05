@@ -52,7 +52,7 @@ const a = new FakeOrgan("alpha", [{ name: "read_file", capability: "search" }, {
 const b = new FakeOrgan("beta", [{ name: "read_file", capability: "search" }, { name: "run", capability: "shell", effects: x => [{ t: "exec", cmd: String(x.cmd) }] },
   { name: "noop", capability: "other", effects: () => [] }]);
 const gone = new FakeOrgan("gamma", [{ name: "draw", capability: "media" }]); gone.failStart = true;
-const reg = new OrganRegistry({ core, gate, cwd: "/ws" });
+const reg = new OrganRegistry({ core, gate, cwd: "/ws", askTrust: false });
 reg.add(a); reg.add(b, { search: 5 }); reg.add(gone);
 assert.throws(() => reg.add(new FakeOrgan("alpha", [])), /already here/);
 await reg.start();
@@ -83,7 +83,7 @@ answers.push("once");
 { const r = await reg.call("write_file", {}, { capability: "shell" }); assert.equal(r.unavailable, true, "a capability filter that doesn't match finds nothing"); }
 // a plan that throws is refused before the Gate is asked
 { const t = new FakeOrgan("delta", [{ name: "boom", capability: "other", effects: () => { throw new Error("path is missing"); } }]);
-  const r2 = new OrganRegistry({ core, gate, cwd: "/ws" }); r2.add(t); await r2.start(); const n = asked.length;
+  const r2 = new OrganRegistry({ core, gate, cwd: "/ws", askTrust: false }); r2.add(t); await r2.start(); const n = asked.length;
   const r = await r2.call("boom", {}); assert.equal(r.ok, false); assert.match(r.text, /path is missing/); assert.equal(asked.length, n); assert.equal(t.calls.length, 0); }
 
 // ---- an organ that breaks mid-call goes down and the next organ offering the tool answers
@@ -95,7 +95,7 @@ assert.deepEqual(reg.route("search").map(o => o.id), ["alpha"]); assert.deepEqua
 a.alive = false; await reg.health(); assert.deepEqual(reg.tools(), []); assert.equal(reg.weaker().length, 3);
 
 // ---- the Hermes organ itself: missing Python means down with a reason, never a crash
-{ const r3 = new OrganRegistry({ core, gate, cwd: "/tmp" });
+{ const r3 = new OrganRegistry({ core, gate, cwd: "/tmp", askTrust: false });
   r3.add(new HermesOrgan({ cwd: "/tmp", core, python: "/nonexistent/hermes/python", sandbox: { unsafe: true } })); await r3.start();
   const hh = await r3.health(); assert.equal(hh.hermes.ok, false); assert.match(hh.hermes.why, /isn't installed|not found/); assert.deepEqual(r3.tools(), []); }
 

@@ -28,7 +28,7 @@ const core = new DevCore(ws, kinHome); const asked: Effect[] = []; const answers
 const gate = new Gate(core, { async ask(e) { asked.push(e); return answers.shift() ?? "deny"; } });
 const web = new WebAccess({ choice: { provider: "tavily", base }, keyring: ring, core });
 const organ = new HermesOrgan({ cwd: ws, core, python, state, sandbox: { mode: "workspace" }, hermesSrc: process.env.ELAKYN_HERMES_SRC, web });
-const reg = new OrganRegistry({ core, gate, cwd: ws }); reg.add(organ);
+const reg = new OrganRegistry({ core, gate, cwd: ws, askTrust: false }); reg.add(organ);
 try {
   await reg.start(); const h = (await reg.health()).hermes; assert.ok(h.ok && h.fenced, h.why);
   assert.deepEqual(reg.tools("web").map(t => t.name).sort(), ["web_extract", "web_search"]);

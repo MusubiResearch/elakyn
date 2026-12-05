@@ -2,6 +2,9 @@ Elakyn, by Musubi Research (Vektra Industries)
 
 This product is written from scratch. The projects below are credited because Elakyn works with them
 or learned from them. No source code from them is copied into this repository unless a line below says so.
+In the app, /status ("Built on") shows each part's licence, version, source and state, read live from your
+own install. For a part that isn't installed, it shows the licence recorded here and says so. Licences
+below were checked against each project's own LICENSE or source headers on 2026-12-05.
 
 Hermes Agent (https://github.com/NousResearch/hermes-agent)
   Copyright (c) 2025 Nous Research. MIT License.
@@ -17,15 +20,16 @@ Tavily and SearXNG
 Anthropic Messages API and the OpenAI chat completions API
   packages/kin/src/brain/ implements both wire formats from their public documentation. No code copied.
 
-OpenCode (https://opencode.ai)
+OpenCode (https://opencode.ai, source https://github.com/sst/opencode)
   MIT License. Kin's OpenCode spool (packages/kin/src/spools/opencode.ts) speaks the Agent Client Protocol; the
-  terminal app doesn't drive it at present. No code copied.
+  terminal app doesn't drive it at present (it joins as an organ in a later sprint). No code copied.
 
 Agent Client Protocol (https://agentclientprotocol.com)
   Apache License 2.0. Elakyn implements the protocol; no code copied.
 
 bubblewrap (https://github.com/containers/bubblewrap)
-  LGPL-2.0-or-later. Used as an external program when installed on the user's machine; not bundled.
+  LGPL-2.0-or-later (SPDX header in bubblewrap.c). Used as an external program when installed on the user's
+  machine; not bundled. On macOS the fence is Apple's Seatbelt (sandbox-exec), part of macOS and not open source.
 
 Ideas (not code) were also taken from the public code and docs of OpenClaw, pi, Goose, Codex CLI and
 Grok Build (MIT or Apache-2.0). Thank you to all of them.

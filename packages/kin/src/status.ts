@@ -1,10 +1,13 @@
-// What Kin can do right now, by ability, from live checks. The user sees one Kin: the rows name abilities (brain, edit,
-// search, run commands, web, sandbox, memory), never the organs underneath. Each row is ok, warn or down with one line
+// What Kin can do right now, by ability, from live checks. The rows name abilities (brain, edit, search, run commands,
+// web, sandbox, memory, this folder), never the organs underneath; /status's "Built on" section (credits.ts) and
+// /status details name the open-source parts plainly. Each row is ok, warn or down with one line
 // on why and one on how to fix it. Every row comes from a real check made when you ask: the brain's host is pinged,
 // the organs are asked for their health and their tools, the sandbox is detected, the journal is verified. Nothing
 // here is assumed. The organ behind an ability (its name and licence) is kept in `via`, for the details view only.
 import type { Brain } from "./brain/brain.ts";
 import { fenceFix } from "./fence.ts";
+import { nameOf } from "./credits.ts";
+import type { FolderTrust } from "./gate.ts";
 import { isPrivateHost } from "./auth/accounts.ts";
 import type { Capability } from "./organs/organ.ts";
 import type { OrganRegistry } from "./organs/registry.ts";
@@ -12,18 +15,16 @@ import { WEB_PROVIDERS, type WebChoice } from "./organs/web.ts";
 import { detect, type Backend, type SandboxMode } from "./sandbox.ts";
 
 export type Level = "ok" | "warn" | "down";
-export type AbilityId = "brain" | "edit" | "search" | "shell" | "web" | "fence" | "memory";
+export type AbilityId = "brain" | "edit" | "search" | "shell" | "web" | "fence" | "memory" | "trust";
 export interface AbilityRow { id: AbilityId; title: string; status: Level; line: string; fix?: string; via?: string }
 
 export const ABILITY_TITLES: Record<AbilityId, string> = {
-  brain: "Brain", edit: "Edit files", search: "Search the project", shell: "Run commands", web: "Web search", fence: "Sandbox", memory: "Memory",
+  brain: "Brain", edit: "Edit files", search: "Search the project", shell: "Run commands", web: "Web search", fence: "Sandbox", memory: "Memory", trust: "This folder",
 };
 
-/** The open-source parts Kin drives, by organ id. Shown only in details and setup, never in the everyday rows. */
-export const PARTS: Record<string, { name: string; license: string; by: string }> = {
-  hermes: { name: "Hermes Agent", license: "MIT", by: "Nous Research" },
-};
-export const partName = (id: string) => PARTS[id] ? `${PARTS[id].name} (${PARTS[id].license})` : id;
+/** The part behind an ability, by organ id, for the `via` lines (details only). Its licence and version are read live
+ *  in credits.ts, never written here. */
+export const partName = (id: string) => nameOf(id);
 
 /** Where the fix will be read: inside the app (slash commands work) or in a shell (elakyn doctor). */
 export type Where = "app" | "shell";
@@ -39,6 +40,8 @@ export interface StatusInput {
   sandbox: { mode: SandboxMode; unsafe?: boolean; detected?: { backend: Backend; detail: string }; escape?: { ok: boolean; detail: string } };
   web: { choice?: WebChoice; keySaved: boolean };
   memory: { count(): number; verifyJournal(): boolean } | { error: string };
+  /** Where this folder stands with the Gate (gate.folder(cwd)). Adds the "This folder" row when given. */
+  trust?: FolderTrust;
   where?: Where;
 }
 
@@ -49,6 +52,9 @@ const say = (w: Where, app: string, shell: string) => w === "app" ? app : shell;
 /** A raw reason an organ isn't working, turned into a plain line and fix that name no organ. */
 export function plainWhy(raw: string | undefined, w: Where = "app"): { status: Level; line: string; fix: string } {
   const r = raw ?? "";
+  if (/not trusted|isn't trusted/i.test(r)) return /you said no/i.test(r)
+    ? { status: "warn", line: "you didn't trust this folder, so my tools are off here", fix: say(w, "Run /trust to be asked again.", "Open Elakyn here and run /trust to be asked again.") }
+    : { status: "warn", line: "waiting: this folder isn't trusted yet", fix: say(w, "I'll ask before my tools start here. /trust asks now.", "Open Elakyn here; I ask once before my tools start.") };
   if (/ELAKYN_TOOLS=off|tools are off/i.test(r)) return { status: "warn", line: "off for this launch (ELAKYN_TOOLS=off)", fix: "Start Elakyn without ELAKYN_TOOLS=off." };
   if (/without a fence|needs an OS sandbox|Strict mode|UNFENCED/i.test(r))
     return { status: "down", line: "won't start without a sandbox", fix: `${fenceFix(detect().detail)}${w === "app" ? " Or start me with elakyn --unsafe." : ""}` };
@@ -134,11 +140,19 @@ function memoryRow(i: StatusInput): AbilityRow {
   const n = m.count(); return { id: "memory", title, status: "ok", line: `${n} ${n === 1 ? "memory" : "memories"}, journal intact` };
 }
 
+function trustRow(t: FolderTrust, w: Where): AbilityRow {
+  const title = ABILITY_TITLES.trust;
+  if (t.state === "always") return { id: "trust", title, status: "ok", line: `trusted, remembered${t.at ? ` since ${t.at.slice(0, 10)}` : ""}: my tools start here without asking`, fix: say(w, "/trust revoke forgets it.", "elakyn trust --revoke forgets it."), via: "kept in ~/.elakyn/trusted.json (mine, not any organ's)" };
+  if (t.state === "once") return { id: "trust", title, status: "ok", line: "trusted for this launch: I'll ask again next time", fix: say(w, "/trust revoke takes it back now.", "") };
+  if (t.state === "denied") return { id: "trust", title, status: "warn", line: "not trusted: you said no, so my tools stay off here this launch", fix: say(w, "Run /trust to be asked again.", "Open Elakyn here and run /trust.") };
+  return { id: "trust", title, status: "warn", line: t.changed ? "trusted before, but files that make tools run code changed since, so I'll ask again" : "not trusted yet: I ask once before my tools start here", fix: say(w, "/trust asks now.", "Open Elakyn here; I ask once before my tools start.") };
+}
+
 /** Every ability, in order, from live checks. */
 export async function abilities(i: StatusInput): Promise<AbilityRow[]> {
   const w = i.where ?? "app";
   const [brain, hands] = await Promise.all([brainRow(i, w), handRows(i, w)]);
-  return [brain, ...hands, webRow(i, w), fenceRow(i, w), memoryRow(i)];
+  return [brain, ...hands, webRow(i, w), fenceRow(i, w), memoryRow(i), ...(i.trust ? [trustRow(i.trust, w)] : [])];
 }
 
 /** For the details view and setup: which part provides each ability, and whether it runs fenced. */

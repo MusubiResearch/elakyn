@@ -22,15 +22,17 @@ export const HERMES_HOST = fileURLToPath(new URL("../../organs/hermes_host.py", 
 // ---- Kin's side of each kept tool: its capability, and the effects her Gate checks before it runs.
 const str = (v: unknown, what: string) => { if (typeof v !== "string" || !v.trim()) throw new Error(`${what} is missing`); return v; };
 const abs = (p: string, cwd: string) => resolve(cwd, p.startsWith("~") ? p.replace(/^~/, process.env.HOME ?? "~") : p);
-type Spec = { capability: Capability; plan(a: Record<string, unknown>, cwd: string): CallPlan };
-const pathTool = (cap: Capability, t: "read" | "write", key = "path", dflt?: string): Spec => ({ capability: cap, plan(a, cwd) {
+// audit: the verdict for each tool in docs/research/organ-audit-hermes.md (keep as is, or adapt with Kin's rules on top),
+// with a short note on what the adaptation is. /status details shows it next to the live tool.
+type Spec = { capability: Capability; audit: "keep" | "adapt"; note?: string; plan(a: Record<string, unknown>, cwd: string): CallPlan };
+const pathTool = (cap: Capability, t: "read" | "write", key = "path", dflt?: string): Spec => ({ capability: cap, audit: "keep", plan(a, cwd) {
   const p = abs(a[key] === undefined && dflt !== undefined ? dflt : str(a[key], key), cwd); return { args: { ...a, [key]: p }, effects: [{ t, path: p }] }; } });
 export const HERMES_TOOLS: Record<string, Spec> = {
   read_file: pathTool("search", "read"),
   search_files: pathTool("search", "read", "path", "."),
   write_file: pathTool("edit", "write"),
   patch: pathTool("edit", "write"),
-  terminal: { capability: "shell", plan(a, cwd) {
+  terminal: { capability: "shell", audit: "adapt", note: "every command asks the Gate; background, pty and notify are removed; timeout capped at 600 s", plan(a, cwd) {
     const cmd = str(a.command, "command"); const effects: Effect[] = [{ t: "exec", cmd }];
     const args: Record<string, unknown> = { command: cmd };
     if (a.workdir !== undefined) { const w = abs(str(a.workdir, "workdir"), cwd); args.workdir = w;
@@ -39,12 +41,12 @@ export const HERMES_TOOLS: Record<string, Spec> = {
     return { args, effects }; } }, // background, pty, notify, heartbeat and persist_on_release never reach Hermes
   // Web tools run only when Kin has chosen a provider (organs/web.ts): then the plan is WebAccess.plan, which gates the
   // provider's real host and every page. With no provider chosen they refuse, so nothing is ever gated as a placeholder.
-  web_search: { capability: "web", plan() { throw new Error("no web search provider is chosen"); } },
-  web_extract: { capability: "web", plan(a) {
+  web_search: { capability: "web", audit: "adapt", note: "no network in the fence; I make the request to the provider you chose and add the key", plan() { throw new Error("no web search provider is chosen"); } },
+  web_extract: { capability: "web", audit: "adapt", note: "each page asks the Gate; private addresses refused; I fetch it", plan(a) {
     if (!Array.isArray(a.urls) || !a.urls.length) throw new Error("urls is missing");
     for (const u of a.urls) if (!/^https?:\/\//i.test(String(u))) throw new Error(`not a web address: ${String(u).slice(0, 80)}`);
     throw new Error("no web provider is chosen"); } },
-  vision_analyze: { capability: "media", plan(a, cwd) {
+  vision_analyze: { capability: "media", audit: "adapt", note: "off: images will go through my own model instead", plan(a, cwd) {
     const u = str(a.image_url, "image_url"); if (/^https?:\/\//i.test(u)) return { args: a, effects: [{ t: "network", url: u }] };
     const p = abs(u.replace(/^file:\/\//, ""), cwd); return { args: { ...a, image_url: p }, effects: [{ t: "read", path: p }] }; } },
 };

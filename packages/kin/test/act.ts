@@ -19,7 +19,7 @@ const gate = new Gate(core, { async ask(e) { asked.push(e); return answers.shift
 const hermesLike = new Stand("organ-a", [{ name: "write_file", capability: "edit", effects: a => [{ t: "write", path: `/ws/${a.path}` }] }, { name: "search_files", capability: "search", effects: () => [{ t: "read", path: "/ws" }] },
   { name: "terminal", capability: "shell", effects: a => [{ t: "exec", cmd: a.command }] }]);
 const other = new Stand("organ-b", [{ name: "write_file", capability: "edit", effects: a => [{ t: "write", path: `/ws/${a.path}` }] }]);
-const reg = new OrganRegistry({ core, gate, cwd: "/ws" }); reg.add(other); reg.add(hermesLike, { edit: 10, search: 10, shell: 10 }); await reg.start();
+const reg = new OrganRegistry({ core, gate, cwd: "/ws", askTrust: false }); reg.add(other); reg.add(hermesLike, { edit: 10, search: 10, shell: 10 }); await reg.start();
 
 // the model sees tools by name, never which organ offers them; one write_file even though two organs have it
 assert.deepEqual(toolSpecs(reg).map(t => t.name).sort(), ["search_files", "terminal", "write_file"]);
