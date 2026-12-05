@@ -9,23 +9,24 @@
   <a href="https://research.vektraindustries.com"><img src="https://img.shields.io/badge/Built%20by-Musubi%20Research-10132B?style=for-the-badge" alt="Built by Musubi Research"></a>
 </p>
 
-**The harness that runs your harnesses, built by [Musubi Research](https://research.vektraindustries.com).** Elakyn (EL-uh-kin) gives you one calm terminal with one companion in it: **Kin**. Kin runs the coding agents you already use, such as OpenCode, Hermes and OpenClaw, as *spools*. She fences each one in an OS sandbox, asks you before anything risky, and keeps one memory across all of them. She learns how you work, proposes changes to herself, and waits for your OK.
+**One assistant. One body. Built by [Musubi Research](https://research.vektraindustries.com).** Elakyn (EL-uh-kin) gives you one calm terminal with one companion in it: **Kin**. You talk only to her, and you give permission only to her. Underneath, she drives open-source agents as her organs, Hermes Agent today and OpenCode next, and calls their tools through one Gate inside an OS fence. Nothing is hidden: `/status` shows what's working, what each ability is built on, and every step can show which part ran it.
 
-Use any model you want: 300+ providers from [models.dev](https://models.dev), your own endpoint, or a local runtime like Ollama. Switch with `/models`, with no lock-in.
+Bring your own brain: your own key for any OpenAI-compatible or Anthropic API, a free or local model like Ollama, or an optional Musubi plan later. No lock-in, and no account required.
 
 <table>
-<tr><td><b>Agents as spools</b></td><td>Run full coding agents headless over the <a href="https://agentclientprotocol.com">Agent Client Protocol</a>. OpenCode is live, Hermes is next, and every spool answers to the same Gate.</td></tr>
-<tr><td><b>Fenced first</b></td><td>Each spool runs inside bubblewrap (Linux) or Seatbelt (macOS), and won't start without one unless you say so. Your keys, SSH folder and <code>~/.elakyn</code> are hidden, and <code>.git/hooks</code> is read-only.</td></tr>
+<tr><td><b>One body</b></td><td>Kin routes each tool call by ability: edit, search, shell, web. Hermes Agent (MIT) does the work today, fenced and loop-free, and keeps 4 of its 60 tools, adapts 4 and drops 52. There are no per-agent commands to learn.</td></tr>
+<tr><td><b>Fenced first</b></td><td>Organs run inside bubblewrap (Linux) or Seatbelt (macOS) with no network. Your keys, SSH folder, <code>~/.elakyn</code> and agent auth files are hidden. A new folder asks for trust before any tool starts.</td></tr>
 <tr><td><b>Asked, not assumed</b></td><td>Commands, edits and network use go through Kin's Gate, with the exact command or diff on the card. "Always" is offered only for plain commands, one project at a time.</td></tr>
-<tr><td><b>One memory</b></td><td>Intake is automatic and tagged by spool, and contradictions come to you. Dream and Reflect tidy it while you're away. They never interrupt, send or spend.</td></tr>
+<tr><td><b>One memory</b></td><td>Intake is automatic, and contradictions come to you. Dream and Reflect tidy it while you're away. They never interrupt, send or spend.</td></tr>
 <tr><td><b>A real terminal app</b></td><td>Multiline composer, <code>/</code> and <code>@</code> menus, streaming markdown, inline diffs, approval cards, a plan strip, and esc to stop.</td></tr>
 <tr><td><b>Parallel threads</b></td><td>Run threads side by side. Sessions save as you go, and you can resume, fork, rename, search or export them. A dashboard (<code>ctrl+\</code>) shows everything at once: pin, search, and answer approvals right there.</td></tr>
-<tr><td><b>Your keys stay yours</b></td><td>Keys go into the system keychain through a hidden field and are bound to their provider's host. They never go in argv, chat, the journal or a spool's environment.</td></tr>
+<tr><td><b>Your keys stay yours</b></td><td>Keys stay with Kin, bound to their provider's host. Web search goes through a relay where Kin adds the key, so organs never see it. Keys never appear in argv, chat, the journal or an organ's environment.</td></tr>
+<tr><td><b>Open about its parts</b></td><td><code>/status</code> shows each ability as ok, warn or down with a fix, plus a <b>Built on</b> list with every open-source part's licence, version and source, read live.</td></tr>
 </table>
 
 <p align="center"><img src="docs/img/working.png" alt="Kin working in the Elakyn terminal" width="90%"></p>
 
-> **Status: v0.9 "Threaded" preview.** It installs as one checked binary and works end to end with OpenCode on Linux. Expect rough edges and breaking changes.
+> **Status: v0.9 preview, One Body in progress.** Kin drives a fenced Hermes organ end to end, and the OpenCode organ is next. Expect rough edges and breaking changes.
 
 ---
 
@@ -61,7 +62,7 @@ elakyn auth login       # connect a model provider
 elakyn models           # list the models you can use
 elakyn setup            # name, provider, fence and agents, again any time
 elakyn doctor           # is everything healthy? (--json for scripts)
-elakyn spool add opencode   # install an agent with its own installer, after you say yes
+elakyn spool add hermes     # install an organ with its own installer, after you say yes
 elakyn update           # newest on your channel (stable or next)
 elakyn --help           # everything else
 ```
@@ -76,7 +77,7 @@ Inside, `/connect` adds a provider, `/status` shows what's working and what Kin 
 
 ## Why
 
-Every coding agent ships its own permissions, its own memory and its own habits. Elakyn sits one level up. You talk to Kin, and she picks the spool, holds the keys, decides what each one may touch, and remembers across all of them. Read who she is in [SOUL.md](SOUL.md).
+Every coding agent ships its own permissions, its own memory and its own habits. Elakyn sits one level up. You talk to Kin, and she picks the right organ for each step, holds the keys, decides what each one may touch, and keeps one memory across all of them. Read who she is in [SOUL.md](SOUL.md).
 
 ## Anatomy
 
