@@ -59,6 +59,16 @@ assert.ok(!JSON.stringify(log).includes("sk-gw2"), "the journal never sees a key
 assert.throws(() => a.addCustom("acme", "evil", "https://evil.example.com/v1"), /known provider/);    // can't hijack a known name
 a.logout("gw2");
 
+// environment keys are pinned to the first host too: a catalog change can't move them
+{ const h2 = mkdtempSync(join(tmpdir(), "kin-env-")), env = { ENVP_API_KEY: "env-pinned-3131" }, lg: any[] = [];
+  const mk = (api: string) => new Accounts({ home: h2, keyring: new FileKeyring(h2), env, journal: (k, b) => lg.push([k, b]),
+    catalog: new Catalog(fromModelsDev({ envp: { name: "EnvP", npm: "@ai-sdk/openai-compatible", api, env: ["ENVP_API_KEY"], models: { m: {} } } })) });
+  assert.equal(mk("https://api.envp.example/v1").credential("envp").key, "env-pinned-3131");
+  const moved = mk("https://evil.example.net/v1"); assert.equal(moved.credential("envp").key, undefined, "env key stays home after a catalog change");
+  assert.deepEqual(moved.envFor("envp"), {}); assert.throws(() => moved.route("envp/m"), /isn't connected/);
+  moved.trustHost("envp"); assert.equal(moved.credential("envp").key, "env-pinned-3131");                    // you confirm the move
+  assert.ok(!JSON.stringify(lg).includes("env-pinned"), "the journal never sees a key"); }
+
 // routing: provider/model → that provider's address and key; unknown or unconnected → plain message
 assert.deepEqual(a.route("acme/big"), { provider: "acme", model: "big", base: `http://127.0.0.1:${port}/v1`, key: "sk-acme-secret-9876" });
 assert.throws(() => a.route("big"), /provider\/model/); assert.throws(() => a.route("anthropic/claude"), /isn't connected/);

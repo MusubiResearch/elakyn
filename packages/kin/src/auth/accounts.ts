@@ -11,7 +11,7 @@ const hostOf = (u: string) => { try { return new URL(u).host.toLowerCase(); } ca
 export interface Account { provider: string; label: string; method: "key"; added: string; /** the host this key was saved for: it is never sent anywhere else */ host?: string }
 export interface Row { provider: string; name: string; label: string; method: Method; active: boolean; hint: string }
 export interface Route { provider: string; model: string; base: string; key?: string }
-interface State { accounts: Account[]; active: Record<string, string>; model?: string; custom: ProviderInfo[] }
+interface State { accounts: Account[]; active: Record<string, string>; model?: string; custom: ProviderInfo[]; /** host each environment key was first used with */ envHosts?: Record<string, string> }
 
 /** Plain http only for this machine and private networks (a key must never cross the internet unencrypted). */
 export function isPrivateHost(u: string): boolean {
@@ -97,9 +97,16 @@ export class Accounts {
       if (a && now) { if (!a.host) { a.host = now; this.save(); }
         else if (a.host !== now) { this.journal("auth.host-changed", { provider, label, saved: a.host, now }); return { source: "none", label, moved: { saved: a.host, now } }; } }
       return { key, source: "account", label }; } }
-    for (const v of p?.env ?? []) { const key = this.env[v]?.trim(); if (key) return { key, source: "env", label: v }; }
+    for (const v of p?.env ?? []) { const key = this.env[v]?.trim(); if (!key) continue;
+      // Environment keys are pinned too: the first host one is used with is remembered, and a catalog change can't move it.
+      const now = p ? hostOf(p.base) : undefined, hosts = (this.s.envHosts ??= {}), pin = `${provider}:${v}`;
+      if (now) { if (!hosts[pin]) { hosts[pin] = now; this.save(); }
+        else if (hosts[pin] !== now) { this.journal("auth.host-changed", { provider, label: v, saved: hosts[pin], now }); return { source: "none", label: v, moved: { saved: hosts[pin], now } }; } }
+      return { key, source: "env", label: v }; }
     return p?.local ? { source: "local" } : { source: "none" };
   }
+  /** You confirmed a provider's new address: environment keys for it may go there from now on. */
+  trustHost(provider: string) { const h = this.s.envHosts; if (!h) return; for (const k of Object.keys(h)) if (k.startsWith(provider + ":")) delete h[k]; this.save(); this.journal("auth.host-trusted", { provider }); }
   connected(provider: string) { const c = this.credential(provider); return c.source === "account" || c.source === "env" || (c.source === "local" && this.found.has(provider)); }
   rows(): Row[] {
     const out: Row[] = [];
