@@ -1,0 +1,6 @@
+# Elakyn's tests use made-up keys (sk-acme-..., sk-gw2-..., env-pinned-...) to prove real ones never leak.
+[extend]
+useDefault = true
+[allowlist]
+description = "fake keys in test fixtures"
+paths = ['''packages/kin/test/.*\.ts''', '''packages/tui/test/.*\.ts''']

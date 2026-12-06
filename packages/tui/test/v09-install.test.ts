@@ -1,3 +1,4 @@
+import { VERSION } from "../src/version.ts";
 // v0.9: scripts/install.sh against a local release (file:// via ELAKYN_BASE_URL) and a fresh HOME every time.
 // Fake binaries keep it fast; the last test installs the real build from dist/ when one exists for this machine.
 import { test, expect, beforeEach } from "bun:test";
@@ -152,7 +153,7 @@ test.skipIf(!existsSync(real) || !existsSync(join(ROOT, "dist/SHASUMS256.txt")))
   const out = join(rel, "latest/download"); mkdirSync(out, { recursive: true });
   spawnSync("ln", ["-s", real, join(out, `elakyn-${host}.tar.gz`)]); writeFileSync(join(out, "SHASUMS256.txt"), readFileSync(join(ROOT, "dist/SHASUMS256.txt")));
   const r = install(["--non-interactive"], { ELAKYN_TARGET: host }); expect(r.code).toBe(0);
-  expect(spawnSync(kin("bin/elakyn"), ["--version"], { encoding: "utf8" }).stdout.trim()).toBe("elakyn 0.9.0");
+  expect(spawnSync(kin("bin/elakyn"), ["--version"], { encoding: "utf8" }).stdout.trim()).toBe(`elakyn ${VERSION}`);
   const d = spawnSync(kin("bin/elakyn"), ["doctor", "--json", "--no-escape-test"], { encoding: "utf8", env: { HOME: home, PATH: `${kin("bin")}:/usr/bin:/bin`, ELAKYN_HOME: kin() } });
   const rep = JSON.parse(d.stdout); expect(rep.target).toBe(host); expect(rep.checks.find((c: any) => c.id === "path").status).toBe("ok");
 }, 90000);
