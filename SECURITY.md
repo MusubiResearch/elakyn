@@ -4,7 +4,7 @@ Elakyn runs other coding agents on your machine, so security bugs matter more he
 
 ## Reporting a vulnerability
 
-Please don't open a public issue. Email **vektraindustries@proton.me** with "Elakyn security" in the subject, what you found, and how to reproduce it. You'll get a reply within 3 days. Once the repository is public, GitHub's private vulnerability reporting (Security → Report a vulnerability) works too.
+Please don't open a public issue. Report it privately through GitHub's private vulnerability reporting (Security → Report a vulnerability), or through the contact at [musubiresearch.com](https://musubiresearch.com) with "Elakyn security" in the subject. Include what you found and how to reproduce it. You'll get a reply within 3 days.
 
 ## What's in scope
 

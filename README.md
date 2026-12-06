@@ -6,10 +6,10 @@
   <a href="docs/architecture.md"><img src="https://img.shields.io/badge/Docs-architecture%20%C2%B7%20config%20%C2%B7%20security-D8432F?style=for-the-badge" alt="Docs"></a>
   <a href="https://github.com/MusubiResearch/elakyn/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/MusubiResearch/elakyn/ci.yml?style=for-the-badge&label=CI" alt="CI"></a>
   <a href="https://github.com/MusubiResearch/elakyn/releases"><img src="https://img.shields.io/badge/Release-v0.9.0%20preview-ECE9E3?style=for-the-badge" alt="Release"></a>
-  <a href="https://research.vektraindustries.com"><img src="https://img.shields.io/badge/Built%20by-Musubi%20Research-10132B?style=for-the-badge" alt="Built by Musubi Research"></a>
+  <a href="https://musubiresearch.com"><img src="https://img.shields.io/badge/Built%20by-Musubi%20Research-10132B?style=for-the-badge" alt="Built by Musubi Research"></a>
 </p>
 
-**One assistant. One body. Built by [Musubi Research](https://research.vektraindustries.com).** Elakyn (EL-uh-kin) gives you one calm terminal with one companion in it: **Kin**. You talk only to her, and you give permission only to her. Underneath, she drives open-source agents as her organs, Hermes Agent today and OpenCode next, and calls their tools through one Gate inside an OS fence. Nothing is hidden: `/status` shows what's working, what each ability is built on, and every step can show which part ran it.
+**One assistant. One body. Built by [Musubi Research](https://musubiresearch.com).** Elakyn (EL-uh-kin) gives you one calm terminal with one companion in it: **Kin**. You talk only to her, and you give permission only to her. Underneath, she drives open-source agents as her organs, Hermes Agent today and OpenCode next, and calls their tools through one Gate inside an OS fence. Nothing is hidden: `/status` shows what's working, what each ability is built on, and every step can show which part ran it.
 
 Bring your own brain: your own key for any OpenAI-compatible or Anthropic API, a free or local model like Ollama, or an optional Musubi plan later. No lock-in, and no account required.
 
@@ -99,7 +99,7 @@ Elakyn runs other agents on your machine, so safety is the product. To report a 
 
 <p align="center"><img src="docs/img/musubi.png" alt="Musubi Research" width="140">&nbsp;&nbsp;<img src="docs/img/kin.png" alt="Kin" width="140"></p>
 
-Musubi (結び) means a knot. In Shinto, musubi is the force that brings things into being and binds them together. Elakyn ties many agents into one pattern that stays yours, so it fits. Kin wears it too: the red cord on her obi is tied in an awaji knot, the kind used for bonds meant to last. Musubi Research is the open research lab of Vektra Industries.
+Musubi (結び) means a knot. In Shinto, musubi is the force that brings things into being and binds them together. Elakyn ties many agents into one pattern that stays yours, so it fits. Kin wears it too: the red cord on her obi is tied in an awaji knot, the kind used for bonds meant to last. Musubi Research is an open research lab: [musubiresearch.com](https://musubiresearch.com).
 
 ## Trust and credits
 
