@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- **`/goal`: work toward an objective until it's verifiably done.** The same idea as Hermes Agent's and Grok Build's `/goal` (the Ralph loop; independent code). After each turn a strict judge, using Kin's own model through the Gate, reads the goal, any extra criteria and the last 4 KB of her reply, and answers done, continue or blocked. On continue she takes the next step herself. It stops when the work is shown done with evidence, when it needs you, after 20 turns (`--turns N` changes it), or when it's stuck on the same thing three rounds running. Anything you type while it runs doesn't stop it: it joins the goal as a note, she takes it in on her next step and keeps going, and the judge checks it too (`/goal pause` or `/goal clear` stops). `/goal status | pause | resume | clear`, `/goal add <criterion>`, `/goal remove <N|all>`, `/goal -- <text starting with a control word>`. State is kept per session in `~/.elakyn/goals/`, so `/resume` brings a goal back. A judge that can't be reached or read counts as continue; the turn budget is the backstop.
+- **`/update`** checks GitHub for a newer Elakyn and says how to get it (`elakyn update` verifies the SHA-256 and keeps the old version for `--rollback`). At launch, one quiet check a day through the Gate (it never prompts) shows a toast when there's a newer release; `ELAKYN_NO_UPDATE_CHECK=1` turns it off.
+- The installer's last line points to the first-launch wizard.
+
 ## 0.10.0 (2026-12-06)
 - **Keys stay bound to their host.** A saved key is tied to the host it was saved for, and an environment key to the first host it's used with, never to a provider's name (the class of the Docker Sandboxes key-proxy bug, Dec 2026). If a catalog update or a re-added endpoint points a name somewhere new, Kin withholds the key and journals `auth.host-changed` until you log in again or confirm the move. A custom endpoint can't take a known provider's name.
 - `.gitleaks.toml`: the repo's full history scans clean; the fake keys in test fixtures are allowlisted.

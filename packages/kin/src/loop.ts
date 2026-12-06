@@ -39,6 +39,8 @@ export class ModelLoop implements Loop, Solver, Drafter {
   async turn(history: Msg[]) {
     return (await this.call([{ role: "system", content: this.system(this.skills()) }, ...history], false)) ?? "I wasn't allowed to reach the model, so I'll stay quiet.";
   }
+  /** One plain question with its own system prompt and no skills (the /goal judge). through the Gate like any turn; null if it refused the brain's host. */
+  async ask(system: string, user: string): Promise<string | null> { return this.call([{ role: "system", content: system }, { role: "user", content: user }], false); }
   /** Same as turn(), but hands each piece of text to onToken as it arrives (for the TUI). */
   /** signal: the TUI's esc. Aborting ends the stream; what arrived so far is returned. */
   async stream(history: Msg[], onToken: (t: string) => void, signal?: AbortSignal): Promise<string> {

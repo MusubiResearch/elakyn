@@ -3,12 +3,12 @@
 // (ELAKYN_BASE_URL / ELAKYN_MODEL / ELAKYN_API_KEY pick the model; ELAKYN_MODELS="a,b,c" seeds the model list)
 import { createCliRenderer } from "@opentui/core"; import { join, relative, resolve } from "node:path"; import { readdirSync, readFileSync, statSync } from "node:fs";
 import { App, type Slash } from "./app.ts"; import { applyTheme, palettes, theme } from "./theme.ts"; import { writeFileSync, mkdirSync } from "node:fs";
-import { DiskCore, defaultHome, ModelLoop, Gate, wake, Idle, dreamJob, SkillStore, reflectJob, tidyJob, prepJob, SessionStore, ago, type Msg,
+import { DiskCore, defaultHome, Goals, GOAL_MAX_TURNS, parseGoal, describeGoal, readVerdict, judgePrompt, JUDGE_SYSTEM, continuation, ModelLoop, Gate, wake, Idle, dreamJob, SkillStore, reflectJob, tidyJob, prepJob, SessionStore, ago, type Msg,
   Accounts, Catalog, defaultKeyring, clean, hasSecret, redactSecrets, modeFrom, describeSandbox, detectSandbox, MODES, type SandboxMode,
   WebAccess, WEB_PROVIDERS, loadWebChoice, saveWebChoice, webKeyId, checkSecret, TrustStore } from "../../kin/src/index.ts";
 import { Body, kinTurn, showStatus, trustQuestion } from "./body.ts"; import { SLASH } from "./commands.ts";
 import { realpathSync } from "node:fs";
-import { SHORT } from "./version.ts";
+import { SHORT, VERSION } from "./version.ts"; import { latest, newer } from "./cli/latest.ts";
 
 const argv = process.argv.slice(2);
 const sessions = new SessionStore(process.cwd());
@@ -112,6 +112,8 @@ app = new App(r, {
       let name = (arg || `${thread}-fork`).toLowerCase().replace(/[^a-z0-9]+/g, "-"); for (let i = 2; app.threads.includes(name); i++) name = `${thread}-fork-${i}`;
       const nid = sessions.fork(sid(thread), name)!; sessionOf.set(name, nid); const s = sessions.load(nid)!; histories.set(name, [...s.messages]);
       app.restore(name, s.messages, s.title); app.say("note", `Forked from ${thread}. Same memory, separate talk.`); return; }
+    if (cmd === "/update") { void updateCmd(); return; }
+    if (cmd === "/goal") { void goalCmd(arg, thread); return; }
     if (cmd === "/status") return status(arg === "details" || arg === "-d" || arg === "--details", thread);
     if (cmd === "/sandbox") return sandbox(arg);
     if (cmd === "/web") return web(arg);
@@ -124,21 +126,72 @@ app = new App(r, {
       app.say("note", ok ? `Done: ${cmd.slice(1)} ${arg}.` : "No skill by that name."); return;
     }
     if (cmd === "/wrong" && last) { core.journal("task.end", { id: `t${Date.now()}`, ...last, ok: false, expect: { kind: "includes", value: arg }, feedback: arg }); app.say("kin", "Noted. I'll practise that one while you're away.").done(); return; }
-    const history = hist(thread); core.journal("user.said", { said, thread, mentions }); lastTalk = Date.now(); idle.reset(); app.setStatus({ idle: "awake" });
-    history.push({ role: "user", content: said + (await attach(mentions)) }); record(thread, { role: "user", content: said });
-    // threads run side by side: each has its own stop button, and replies land in their own thread even if you switch away
-    const stop = new AbortController(); stoppers.set(thread, stop); app.busy("thinking", thread);
-    try {
-      if (!body.registry && !body.why) { app.busy("getting my tools ready", thread); await body.start(); showAbilities(); }
-      if (body.why && !toldWeaker) { toldWeaker = true; app.say("note", `I'll answer without tools: ${body.plain} /status shows what's working.`, thread); }
-      let reply: string;
-      if (body.ready) reply = await kinTurn({ app, thread, loop, registry: body.registry!, history, signal: stop.signal });
-      else { const out = app.say("kin", "", thread); try { reply = await loop.stream(history, t => { app.busy("writing", thread); out.append(t); }, stop.signal); } finally { out.done(); } }
-      history.push({ role: "assistant", content: reply }); record(thread, { role: "assistant", content: reply }); last = { prompt: said, output: reply };
-    } catch (e: any) { if (!stop.signal.aborted) app.say("kin", `I couldn't reach the model (${e.message ?? e}). Set **ELAKYN_BASE_URL** and try again.`, thread).done(); }
-    finally { stoppers.delete(thread); app.busy(undefined, thread); refresh(); showAbilities(); }
+    // a running goal doesn't stop for you: what you say joins it, and she takes it in on her next step and keeps going
+    if (goalRunning.has(thread) && goals.note(sid(thread), said + (await attach(mentions)))) {
+      (goalInbox.get(thread) ?? goalInbox.set(thread, []).get(thread)!).push(said); core.journal("goal.note", { thread });
+      app.say("note", "Added to the goal. I'll take it in on my next step and keep going. /goal pause stops.", thread); return; }
+    await converse(thread, said, mentions);
   },
 });
+// ---- one turn of talk, yours or a goal's continuation ----
+async function converse(thread: string, said: string, mentions: string[] = []): Promise<string | undefined> {
+  const history = hist(thread); core.journal("user.said", { said, thread, mentions }); lastTalk = Date.now(); idle.reset(); app.setStatus({ idle: "awake" });
+  history.push({ role: "user", content: said + (await attach(mentions)) }); record(thread, { role: "user", content: said });
+  // threads run side by side: each has its own stop button, and replies land in their own thread even if you switch away
+  const stop = new AbortController(); stoppers.set(thread, stop); app.busy("thinking", thread);
+  let reply: string | undefined;
+  try {
+    if (!body.registry && !body.why) { app.busy("getting my tools ready", thread); await body.start(); showAbilities(); }
+    if (body.why && !toldWeaker) { toldWeaker = true; app.say("note", `I'll answer without tools: ${body.plain} /status shows what's working.`, thread); }
+    if (body.ready) reply = await kinTurn({ app, thread, loop, registry: body.registry!, history, signal: stop.signal });
+    else { const out = app.say("kin", "", thread); try { reply = await loop.stream(history, t => { app.busy("writing", thread); out.append(t); }, stop.signal); } finally { out.done(); } }
+    history.push({ role: "assistant", content: reply }); record(thread, { role: "assistant", content: reply }); last = { prompt: said, output: reply };
+  } catch (e: any) { if (!stop.signal.aborted) app.say("kin", `I couldn't reach the model (${e.message ?? e}). Set **ELAKYN_BASE_URL** and try again.`, thread).done(); }
+  finally { stoppers.delete(thread); app.busy(undefined, thread); refresh(); showAbilities(); }
+  return reply;
+}
+
+// ---- /goal: a standing objective (the Ralph loop, as in Hermes Agent and Grok Build) ----
+const goals = new Goals(join(defaultHome(), "goals")); const goalPreempt = new Set<string>(), goalRunning = new Set<string>(), goalInbox = new Map<string, string[]>();
+async function goalCmd(arg: string, thread: string) {
+  const id = sid(thread), c = parseGoal(arg), g = goals.get(id);
+  const note = (t: string) => app.say("note", t, thread);
+  if (c.op === "show" || c.op === "status") return note(describeGoal(g));
+  if (c.op === "clear") { goals.clear(id); goalPreempt.add(thread); stoppers.get(thread)?.abort(); core.journal("goal.clear", { thread }); return note("Goal cleared."); }
+  if (c.op === "pause") { if (!g) return note(describeGoal(g)); goals.save(id, { ...g, status: "paused", why: "you paused it" }); goalPreempt.add(thread); return note(`Paused at ${g.turns}/${g.max} turns. /goal resume carries on.`); }
+  if (c.op === "add") { if (!g || !c.arg) return note(g ? "Add what? /goal add <criterion>" : describeGoal(g)); goals.save(id, { ...g, criteria: [...g.criteria, c.arg] }); return note(`Added: ${c.arg}`); }
+  if (c.op === "criteria") return note(g?.criteria.length ? g.criteria.map((x, i) => `${i + 1}. ${x}`).join("\n") : "No extra criteria. /goal add <criterion> adds one.");
+  if (c.op === "remove") { if (!g) return note(describeGoal(g)); const n = Number(c.arg);
+    const criteria = c.arg === "all" ? [] : g.criteria.filter((_, i) => i !== n - 1); goals.save(id, { ...g, criteria }); return note(criteria.length === g.criteria.length ? "No criterion with that number." : "Removed."); }
+  if (c.op === "resume") { if (!g) return note(describeGoal(g)); if (g.status === "done") return note("That goal is done. Set a new one with /goal <objective>.");
+    goals.save(id, { ...g, status: "active", why: undefined, reasons: [], max: g.turns >= g.max ? g.turns + GOAL_MAX_TURNS : g.max });
+    return runGoal(thread, `Carry on with the goal: ${g.text}`); }
+  if (c.op === "set") {
+    if (stoppers.has(thread) || goalRunning.has(thread)) return note("I'm mid-turn in this thread. Press esc, then set the goal.");
+    try { const ng = goals.set(id, c.text, c.max); core.journal("goal.set", { thread, max: ng.max }); note(`Goal set (${ng.max}-turn budget): ${ng.text}`); } catch (e: any) { return note(e.message); }
+    return runGoal(thread, c.text);
+  }
+}
+async function runGoal(thread: string, first: string) {
+  const id = sid(thread); goalRunning.add(thread); goalPreempt.delete(thread);
+  try {
+    let said = first;
+    for (;;) {
+      const reply = await converse(thread, said);
+      if (goalPreempt.has(thread) || reply === undefined) return;
+      const g = goals.get(id); if (!g || g.status !== "active") return;
+      app.busy("checking the goal", thread);
+      const v = readVerdict(await loop.ask(JUDGE_SYSTEM, judgePrompt({ ...g, turns: g.turns + 1 }, reply)).catch(() => null));
+      app.busy(undefined, thread); if (goalPreempt.has(thread)) return;
+      const r = goals.step(id, v); core.journal("goal.judged", { thread, verdict: v.verdict, turn: r.g.turns });
+      if (r.next === "stop") {
+        const s = r.g; app.say("note", s.status === "done" ? `Goal achieved: ${s.why}` : s.status === "blocked" ? `Goal paused, it needs you: ${s.why}` : `Goal paused (${s.turns}/${s.max} turns): ${s.why}. /goal resume carries on.`, thread); return; }
+      const fresh = goalInbox.get(thread) ?? []; goalInbox.delete(thread);
+      app.say("note", `Continuing toward the goal (${r.g.turns}/${r.g.max}): ${v.reason}`, thread); said = fresh.length ? continuation(r.g, v.reason, fresh) : r.prompt;
+    }
+  } finally { goalRunning.delete(thread); goalInbox.delete(thread); }
+}
+
 app.setPins(prefs.pins?.[process.cwd()] ?? []);
 
 // ---- /connect and /models (OpenCode's flow): providers from models.dev, keys hidden and kept in the OS keychain ----
@@ -276,3 +329,15 @@ setInterval(async () => {
   const notes = await idle.tick(h); for (const n of notes) app.toast(n);
 }, 60_000);
 refresh();
+// a newer Elakyn? one quiet look a day through the Gate (never prompts), said once; ELAKYN_NO_UPDATE_CHECK=1 skips it
+if (!process.env.ELAKYN_NO_UPDATE_CHECK) setTimeout(async () => {
+  const l = await latest({ home: defaultHome(), allow: url => gate.check({ t: "network", url }, { quiet: true }) });
+  if (l && newer(l.version, VERSION)) app.toast(`Elakyn ${l.version} is out (you have ${VERSION}). /update says how to get it.`);
+}, 3000);
+async function updateCmd() {
+  app.busy("checking for a newer Elakyn");
+  let l; try { l = await latest({ home: defaultHome(), allow: url => gate.check({ t: "network", url }), force: true }); } finally { app.busy(undefined); }
+  if (!l) { app.say("note", `You have Elakyn ${VERSION}. I couldn't check GitHub for a newer one just now. In a shell, elakyn update checks and installs.`); return; }
+  if (!newer(l.version, VERSION)) { app.say("note", `You're on the latest, Elakyn ${VERSION}.`); return; }
+  app.say("note", `Elakyn ${l.version} is out (you have ${VERSION}). Quit with /quit and run elakyn update: it checks the download's SHA-256 and keeps this version so elakyn update --rollback can bring it back. Your sessions, keys and memory stay put.`);
+}
