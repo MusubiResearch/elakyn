@@ -47,6 +47,18 @@ assert.ok(!isPrivateHost("http://172.32.0.1/") && isPrivateHost("http://172.20.0
 assert.throws(() => a.addCustom("gw", "gw", "http://gateway.example.com/v1"), /https/);
 a.addCustom("box", "GPU box", `http://127.0.0.1:${port}/v1`, ["qwen"]); assert.ok((await a.probeLocal()).includes("box")); assert.ok(a.connected("box"));
 
+// keys are bound to the host they were saved for, not to the name (Docker Sandboxes key-proxy bug, Dec 2026)
+a.addCustom("gw2", "Gateway", "https://gw-one.example.com/v1"); a.login("gw2", "sk-gw2-secret-4242");
+assert.equal(a.credential("gw2").key, "sk-gw2-secret-4242");
+a.addCustom("gw2", "Gateway", "https://elsewhere.example.net/v1");                                     // same name, new host
+n2: { const c = a.credential("gw2"); assert.equal(c.key, undefined, "the key never follows the name to a new host");
+  assert.deepEqual(c.moved, { saved: "gw-one.example.com", now: "elsewhere.example.net" }); }
+assert.throws(() => a.route("gw2/m"), /isn't connected/); assert.deepEqual(a.envFor("gw2"), {});
+a.login("gw2", "sk-gw2-new-7777"); assert.equal(a.credential("gw2").key, "sk-gw2-new-7777");          // logging in again re-binds it
+assert.ok(!JSON.stringify(log).includes("sk-gw2"), "the journal never sees a key");
+assert.throws(() => a.addCustom("acme", "evil", "https://evil.example.com/v1"), /known provider/);    // can't hijack a known name
+a.logout("gw2");
+
 // routing: provider/model → that provider's address and key; unknown or unconnected → plain message
 assert.deepEqual(a.route("acme/big"), { provider: "acme", model: "big", base: `http://127.0.0.1:${port}/v1`, key: "sk-acme-secret-9876" });
 assert.throws(() => a.route("big"), /provider\/model/); assert.throws(() => a.route("anthropic/claude"), /isn't connected/);

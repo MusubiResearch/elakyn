@@ -7,7 +7,8 @@ import { Catalog, type ProviderInfo } from "./catalog.ts";
 import { mask, type Keyring } from "./keyring.ts";
 
 export type Method = "key" | "env" | "local";
-export interface Account { provider: string; label: string; method: "key"; added: string }
+const hostOf = (u: string) => { try { return new URL(u).host.toLowerCase(); } catch { return undefined; } };
+export interface Account { provider: string; label: string; method: "key"; added: string; /** the host this key was saved for: it is never sent anywhere else */ host?: string }
 export interface Row { provider: string; name: string; label: string; method: Method; active: boolean; hint: string }
 export interface Route { provider: string; model: string; base: string; key?: string }
 interface State { accounts: Account[]; active: Record<string, string>; model?: string; custom: ProviderInfo[] }
@@ -59,7 +60,7 @@ export class Accounts {
     if (!LABEL.test(label)) throw new Error("Labels are lowercase letters, numbers, dot, dash or underscore");
     this.ring.set(this.secretId(p.id, label), checkSecret(secret));
     this.s.accounts = this.s.accounts.filter(a => !(a.provider === p.id && a.label === label));
-    const a: Account = { provider: p.id, label, method: "key", added: new Date().toISOString() };
+    const a: Account = { provider: p.id, label, method: "key", added: new Date().toISOString(), host: hostOf(p.base) };
     this.s.accounts.push(a); this.s.active[p.id] = label; this.save();
     this.journal("auth.login", { provider: p.id, label, store: this.ring.name }); return a;
   }
@@ -79,15 +80,23 @@ export class Accounts {
   addCustom(id: string, name: string, base: string, models: string[] = []): ProviderInfo {
     if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(id)) throw new Error("Provider ids are lowercase letters, numbers and dashes");
     checkEndpoint(base);
+    // A custom endpoint can never take a known provider's name: that would route its key (saved or from the environment) elsewhere.
+    if (this.catalog.get(id)) throw new Error(`${id} is a known provider; give your endpoint another name`);
     const p: ProviderInfo = { id, name, base: base.replace(/\/+$/, ""), env: [], local: isPrivateHost(base), models: Object.fromEntries(models.map(m => [m, { id: m, name: m }])) };
     this.s.custom = [...this.s.custom.filter(c => c.id !== id), p]; this.save(); this.journal("auth.custom", { id, host: new URL(base).host }); return p;
   }
 
   /** Account beats environment, as in OpenCode. Local runtimes need neither. */
-  credential(provider: string): { key?: string; source: "account" | "env" | "local" | "none"; label?: string } {
+  credential(provider: string): { key?: string; source: "account" | "env" | "local" | "none"; label?: string; moved?: { saved: string; now: string } } {
     const label = this.s.active[provider];
-    if (label) { const key = this.ring.get(this.secretId(provider, label)); if (key) return { key, source: "account", label }; }
     const p = this.provider(provider);
+    if (label) { const key = this.ring.get(this.secretId(provider, label)); if (key) {
+      // A saved key is bound to the host it was saved for, not to the provider's name (Docker Sandboxes, Dec 2026):
+      // if a catalog refresh or a re-added endpoint points this name somewhere else, the key stays home until you log in again.
+      const a = this.s.accounts.find(x => x.provider === provider && x.label === label), now = p ? hostOf(p.base) : undefined;
+      if (a && now) { if (!a.host) { a.host = now; this.save(); }
+        else if (a.host !== now) { this.journal("auth.host-changed", { provider, label, saved: a.host, now }); return { source: "none", label, moved: { saved: a.host, now } }; } }
+      return { key, source: "account", label }; } }
     for (const v of p?.env ?? []) { const key = this.env[v]?.trim(); if (key) return { key, source: "env", label: v }; }
     return p?.local ? { source: "local" } : { source: "none" };
   }
