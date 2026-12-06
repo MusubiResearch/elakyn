@@ -30,6 +30,9 @@ export function spdx(s: string): string {
   const t = s.trim().replace(/\.$/, "");
   if (/^MIT( License)?$/i.test(t)) return "MIT";
   const a = t.match(/^Apache License,? (?:Version )?2\.0$/i); if (a) return "Apache-2.0";
+  // Debian's copyright files use short names (LGPL-2+, GPL-3+); SPDX writes those as LGPL-2.0-or-later, GPL-3.0-or-later
+  const deb = t.match(/^(L?GPL|AGPL)-(\d+)(?:\.(\d+))?(\+)?$/i);
+  if (deb) return `${deb[1].toUpperCase()}-${deb[2]}.${deb[3] ?? "0"}${deb[4] ? "-or-later" : "-only"}`;
   return t;
 }
 /** The licence a LICENSE/COPYING file states, from its opening words. */
@@ -151,7 +154,7 @@ export function fenceInfo(env: NodeJS.ProcessEnv = process.env, detected = detec
     const version = r?.stdout?.match(/bubblewrap\s+(\S+)/)?.[1];
     const doc = ["/usr/share/doc/bubblewrap/copyright", "/usr/share/licenses/bubblewrap/COPYING", "/usr/share/licenses/bubblewrap/LICENSE"].map(p => [p, read(p)] as const).find(([, t]) => t);
     let license: string | undefined, licenseFrom: string | undefined;
-    if (doc) { const dep5 = doc[1]!.match(/^License:\s*(LGPL[\w.+-]*)/m)?.[1]; license = dep5 ?? licenseFromText(doc[1]); if (license) licenseFrom = doc[0]; }
+    if (doc) { const dep5 = doc[1]!.match(/^License:\s*(LGPL[\w.+-]*)/m)?.[1]; license = dep5 ? spdx(dep5) : licenseFromText(doc[1]); if (license) licenseFrom = doc[0]; }
     if (!license) { license = noticeLicense("bubblewrap", notice); if (license) licenseFrom = "from NOTICE: no licence file installed with it"; }
     return { backend: "bwrap", name: "bubblewrap", version: version ?? (path ? "didn't print a version" : "not found on PATH"), license, licenseFrom, detail: d.detail };
   }
