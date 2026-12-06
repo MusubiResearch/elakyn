@@ -26,21 +26,10 @@ export async function setup(o: SetupOptions = {}): Promise<number> {
   else if (io.interactive) { const n = await io.ask("What should I call you?", prefs.name); if (n === null) return skipped(); if (n) prefs = { ...prefs, name: n.slice(0, 60) }; }
   save(); if (prefs.name && prefs.name !== before && io.interactive) say(`Nice to meet you, ${prefs.name}.`);
 
-  // 2. a provider, through the same path as `elakyn auth login` (key hidden, into the keychain, then checked)
+  // 2. a brain, local first (the OpenCode way: pick a provider, then a model; Enter keeps what you have)
   const a = o.accounts ?? new Accounts({ home, keyring: defaultKeyring(home) });
-  const connected = a.providers().filter(p => !p.local && a.connected(p.id)).map(p => p.name);
-  console.log(`\n${c.madder("◆")} ${c.bold("A model to think with")}`);
-  if (connected.length) console.log(`  ${mark.ok()} connected: ${connected.join(", ")}`);
-  if (io.interactive) {
-    const pick = a.providers().filter(p => !p.local).slice(0, 8);
-    pick.forEach((p, i) => console.log(`    ${c.madder(String(i + 1))}  ${p.name.padEnd(16)}${a.connected(p.id) ? c.green(" ✓") : ""}`));
-    console.log(c.dim("    or type any provider id · Enter to skip · Ollama and LM Studio are found on their own"));
-    const ans = await io.ask("Which one?"); if (ans === null) return skipped();
-    const p = /^\d+$/.test(ans) ? pick[Number(ans) - 1] : ans ? a.catalog.find(ans) ?? a.provider(ans) : undefined;
-    if (ans && !p) console.log(`  No provider called ${ans}. Later: elakyn auth login`);
-    if (p) { try { const r = await loginProvider(a, p.id, "default", q => io.secret(q)); console.log(`  ${r.ok ? mark.ok() : mark.warn()} ${r.line}`); }
-      catch (e: any) { console.log(`  ${mark.warn()} ${e.message ?? e}`); } }
-  } else if (!connected.length) console.log(`  ${mark.warn()} none yet. Connect one: elakyn auth login <provider>`);
+  console.log(`\n${c.madder("◆")} ${c.bold("A brain to think with")}`);
+  const r = await brain(a, io, o.install); if (r === null) return skipped();
 
   // 3. the fence
   console.log(`\n${c.madder("◆")} ${c.bold("The fence")}`);
@@ -73,6 +62,49 @@ export async function setup(o: SetupOptions = {}): Promise<number> {
   save();
   console.log(""); say(`All set${prefs.name ? `, ${prefs.name}` : ""}. Open a project folder and type elakyn. If something feels off, elakyn doctor will say what.`);
   return 0;
+}
+
+/** The brain step, alone: shown by setup and by the app's first launch. null = Esc. */
+export const RECOMMENDED_LOCAL = "qwen3:14b"; // a suggestion, re-checked live: hands only count as ok once a tool call works
+export async function brain(a: Accounts, io: IO, install?: (cmd: string) => number): Promise<string | undefined | null> {
+  const now = a.defaultModel; if (now) console.log(`  ${mark.ok()} thinking with ${now}`);
+  const local = await a.probeLocal().catch(() => [] as string[]);
+  const keyed = a.providers().filter(p => !p.local && a.connected(p.id));
+  const opts: { label: string; run: () => Promise<string | undefined | null> }[] = [];
+  for (const id of local) opts.push({ label: `${a.provider(id)?.name ?? id}, on this machine (no key, nothing leaves it)`, run: () => pickModel(a, io, id) });
+  if (!local.length) opts.push({ label: `Install Ollama and ${RECOMMENDED_LOCAL} (local, free, asks before it runs anything)`, run: async () => {
+    const ok = await io.confirm(`Run Ollama's installer, then "ollama pull ${RECOMMENDED_LOCAL}"?`); if (ok === null) return null; if (!ok) return undefined;
+    const run = install ?? ((cmd: string) => (Bun.spawnSync(["sh", "-c", cmd], { stdio: ["inherit", "inherit", "inherit"] }).exitCode ?? 1));
+    if (run(process.platform === "darwin" ? "brew install ollama || true" : "curl -fsSL https://ollama.com/install.sh | sh") !== 0) { console.log(`  ${mark.warn()} Ollama didn't install. See https://ollama.com/download`); return undefined; }
+    if (run(`ollama pull ${RECOMMENDED_LOCAL}`) !== 0) { console.log(`  ${mark.warn()} The pull didn't finish. Later: ollama pull ${RECOMMENDED_LOCAL}`); return undefined; }
+    await a.probeLocal(3000); return a.connected("ollama") ? pickModel(a, io, "ollama", `ollama/${RECOMMENDED_LOCAL}`) : undefined; } });
+  for (const p of keyed) opts.push({ label: `${p.name} (your key is saved)`, run: () => pickModel(a, io, p.id) });
+  opts.push({ label: "Your own key: OpenAI, Anthropic, OpenRouter, Groq, Google and more", run: async () => {
+    const id = await pickProvider(a, io); if (!id) return id;
+    const res = await loginProvider(a, id, "default", q => io.secret(q)).catch((e: any) => ({ ok: false, line: String(e.message ?? e) }));
+    console.log(`  ${res.ok ? mark.ok() : mark.warn()} ${res.line}`); return res.ok ? pickModel(a, io, id) : undefined; } });
+  if (!io.interactive) { if (!now) console.log(`  ${mark.warn()} no brain yet. Start Ollama or LM Studio, or: elakyn auth login <provider>`); return now; }
+  opts.forEach((x, i) => console.log(`    ${c.madder(String(i + 1))}  ${x.label}`));
+  const ans = await io.ask(now ? "Change it? (number, Enter keeps it)" : "Which one?", now ? "" : "1"); if (ans === null) return null;
+  if (!ans) return now; const o = opts[Number(ans) - 1]; if (!o) { console.log(`  No option ${ans}.`); return now; }
+  return o.run();
+}
+/** OpenCode-style provider search: type to filter, popular first. */
+async function pickProvider(a: Accounts, io: IO): Promise<string | undefined | null> {
+  const all = a.providers().filter(p => !p.local).sort((x, y) => (y.popular ?? 0) - (x.popular ?? 0));
+  for (;;) { const q = await io.ask("Search providers (Enter for the popular ones)", ""); if (q === null) return null;
+    const hits = all.filter(p => !q || `${p.id} ${p.name}`.toLowerCase().includes(q.toLowerCase())).slice(0, 9);
+    if (!hits.length) { console.log(`  Nothing matches ${q}.`); continue; }
+    hits.forEach((p, i) => console.log(`    ${c.madder(String(i + 1))}  ${p.name.padEnd(20)}${c.dim(p.id)}`));
+    const n = await io.ask("Which one? (number, or search again)", ""); if (n === null) return null;
+    if (/^\d+$/.test(n) && hits[Number(n) - 1]) return hits[Number(n) - 1].id; if (!n) return undefined; }
+}
+async function pickModel(a: Accounts, io: IO, id: string, def?: string): Promise<string | undefined | null> {
+  const ms = (await a.models(id).catch(() => [] as string[])).slice(0, 12); if (!ms.length) { console.log(`  ${mark.warn()} ${id} lists no models yet.`); return undefined; }
+  ms.forEach((m, i) => console.log(`    ${c.madder(String(i + 1))}  ${m}`));
+  const n = await io.ask("Which model?", String(Math.max(1, ms.indexOf(def ?? "") + 1))); if (n === null) return null;
+  const m = /^\d+$/.test(n) ? ms[Number(n) - 1] : ms.find(x => x === n || x.endsWith("/" + n)); if (!m) return undefined;
+  a.setDefault(m); console.log(`  ${mark.ok()} thinking with ${m}`); return m;
 }
 
 export async function setupCommand(argv: string[]): Promise<number> {

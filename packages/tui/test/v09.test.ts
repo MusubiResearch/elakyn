@@ -72,7 +72,7 @@ test("setup --non-interactive asks nothing, saves the name owner-only, and repor
   agentBin("hermes", "0.6.0");
   const r = spawnSync(process.execPath, [MAIN, "setup", "--non-interactive", "--name", "Ada"], { encoding: "utf8", env: { ...env(), ELAKYN_HOME: home, ELAKYN_KEYRING: "file", ELAKYN_SANDBOX_BACKEND: "none", NO_COLOR: "1" }, timeout: 20000 });
   expect(r.status).toBe(0);
-  for (const s of ["A model to think with", "The fence", "One assistant", "hermes", "All set, Ada"]) expect(r.stdout).toContain(s);
+  for (const s of ["A brain to think with", "The fence", "One assistant", "hermes", "All set, Ada"]) expect(r.stdout).toContain(s);
   expect(r.stdout).toContain("I won't start my tools until there is one");
   // the plain explanation: one assistant, open-source agents' tools underneath, and each one's install state
   expect(r.stdout).toContain("Kin is one assistant"); expect(r.stdout).toContain("Hermes Agent (MIT): provides file editing");

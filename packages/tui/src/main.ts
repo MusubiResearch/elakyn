@@ -31,7 +31,7 @@ if (cmd === "--help" || cmd === "-h" || cmd === "help") { console.log(`elakyn ${
   elakyn auth login|list|switch|logout
   elakyn models [provider]
 
-  elakyn setup                a short first run: your name, a provider, the fence, what Kin runs on
+  elakyn setup                the first-run wizard (runs on its own the first time): name, a brain (local first, or your key), the fence
   elakyn doctor [--json]      what Kin can do right now, then this install; exits 1 if the install needs fixing
          [--details] [--offline]   the tools behind each ability · don't ping the model
   elakyn trust [--revoke [dir] | --revoke --all]   folders Kin's tools may start in without asking
@@ -63,4 +63,9 @@ if (cmd === "spool" || cmd === "spools") exit(await (await import("./cli/spool.t
 if (cmd === "update" || cmd === "upgrade") exit(await (await import("./cli/update.ts")).updateCommand(argv));
 if (cmd === "uninstall") exit(await (await import("./cli/update.ts")).uninstallCommand(argv));
 
+// first launch: no setup yet and a real terminal, so the wizard runs first (Esc skips; elakyn setup re-runs it)
+if (!cmd && process.stdin.isTTY && !process.env.ELAKYN_NO_SETUP) {
+  const { loadPrefs } = await import("./cli/prefs.ts"); const { defaultHome } = await import("../../kin/src/index.ts");
+  if (!loadPrefs(defaultHome()).setup) await (await import("./cli/setup.ts")).setup();
+}
 await import("./tui.ts");
