@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "n
 import { join } from "node:path";
 import { defaultHome } from "../../../kin/src/disk.ts";
 
-export interface Prefs { theme?: string; sandbox?: string; pins?: Record<string, string[]>; name?: string; setup?: { at: string; version: string } }
+export interface Prefs { theme?: string; sandbox?: string; pins?: Record<string, string[]>; name?: string; setup?: { at: string; version: string }; /** what Kin may control, chosen in setup: agent id → on/off */ control?: Record<string, boolean> }
 export interface Install { version?: string; channel?: "stable" | "next"; target?: string; method?: "binary" | "source"; at?: string }
 
 const read = <T>(path: string): T => { try { return JSON.parse(readFileSync(path, "utf8")) as T; } catch { return {} as T; } };

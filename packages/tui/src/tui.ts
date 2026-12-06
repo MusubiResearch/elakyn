@@ -48,7 +48,10 @@ const accounts = new Accounts({ home: defaultHome(), keyring, journal: (k, b) =>
 loop.setRouter(ref => accounts.route(ref)); if (accounts.defaultModel) loop.setModel(accounts.defaultModel); const histories = new Map<string, Msg[]>(); const hist = (t: string) => histories.get(t) ?? (histories.set(t, []), histories.get(t)!);
 // her hands: the organs (Hermes's file, search and shell tools for now), started on first use. ELAKYN_TOOLS=off answers without them.
 const body = new Body({ core, gate, cwd: process.cwd(), home: defaultHome(), keyring, sandbox: () => sandboxMode, unsafe }); let toldWeaker = false;
-if (process.env.ELAKYN_TOOLS === "off") body.why = "tools are off for this launch (ELAKYN_TOOLS=off)";
+// off for this launch (ELAKYN_TOOLS=off), or because you chose in setup not to let her drive Hermes Agent's tools
+const toolsOff = () => process.env.ELAKYN_TOOLS === "off" ? "tools are off for this launch (ELAKYN_TOOLS=off)"
+  : prefs.control?.hermes === false ? "tools are off: you chose in setup not to let me use Hermes Agent's tools" : undefined;
+body.why = toolsOff();
 let lastTalk = Date.now(), last: { prompt: string; output: string } | null = null; const stoppers = new Map<string, AbortController>();
 // each thread is a saved session; the session is created on the first thing you say in it
 const sessionOf = new Map<string, string>();
@@ -190,7 +193,7 @@ async function sandbox(arg: string) {
   if (m === "off" && await app.ask("turn the sandbox off", "My tools would run commands with your full access, and only my Gate would stand in the way. Turn it off?") === "deny") return;
   if (m !== "off" && detectSandbox().backend === "none") { app.say("note", `There's no OS sandbox on this machine: ${detectSandbox().detail}.${m === "strict" ? " Strict mode won't start my tools until there is." : ""}`); }
   sandboxMode = m; saveSandbox(m); core.journal("sandbox.mode", { mode: m });
-  await body.reset(); toldWeaker = false; if (process.env.ELAKYN_TOOLS === "off") body.why = "tools are off for this launch (ELAKYN_TOOLS=off)"; showAbilities();
+  await body.reset(); toldWeaker = false; body.why = toolsOff(); showAbilities();
   app.say("note", `Sandbox: ${describeSandbox(m)}.`); refresh();
 }
 
@@ -206,7 +209,7 @@ async function web(arg: string) {
       new WebAccess({ choice: { provider: "searxng", base: url }, core }); saveWebChoice(home, { provider: "searxng", base: url }); }
     else { app.say("note", "I know tavily and searxng. /web off turns web search off."); return; }
   } catch (e: any) { app.say("note", e.message); return; }
-  core.journal("web.choice", { provider: p }); await body.reset(); toldWeaker = false; if (process.env.ELAKYN_TOOLS === "off") body.why = "tools are off for this launch (ELAKYN_TOOLS=off)"; showAbilities();
+  core.journal("web.choice", { provider: p }); await body.reset(); toldWeaker = false; body.why = toolsOff(); showAbilities();
   app.say("note", p === "off" ? "Web search is off." : `Web search: ${WEB_PROVIDERS[p as "tavily"].name}. Each search asks you before it reaches ${p === "tavily" ? "api.tavily.com" : url}.`);
 }
 
@@ -222,7 +225,7 @@ async function trustCmd(arg: string) {
   if (f.state === "always") { app.say("note", `This folder is trusted${f.at ? ` (since ${f.at.slice(0, 10)})` : ""}, kept in ${trust.where().replace(process.env.HOME ?? "\0", "~")}. /trust revoke forgets it.`); return; }
   if (f.state === "once") { app.say("note", "This folder is trusted for this launch. I'll ask again next time; /trust revoke takes it back now."); return; }
   if (f.state === "denied") gate.revokeFolder(dir); // you asked to be asked again
-  await body.reset(); toldWeaker = false; app.busy("getting my tools ready"); try { await body.start(); } finally { app.busy(undefined); } showAbilities();
+  await body.reset(); toldWeaker = false; body.why = toolsOff(); if (!body.why) { app.busy("getting my tools ready"); try { await body.start(); } finally { app.busy(undefined); } } showAbilities();
   app.say("note", body.ready ? "My tools are ready in this folder." : `I'll answer without tools: ${body.plain}`);
 }
 

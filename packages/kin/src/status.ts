@@ -55,6 +55,7 @@ export function plainWhy(raw: string | undefined, w: Where = "app"): { status: L
   if (/not trusted|isn't trusted/i.test(r)) return /you said no/i.test(r)
     ? { status: "warn", line: "you didn't trust this folder, so my tools are off here", fix: say(w, "Run /trust to be asked again.", "Open Elakyn here and run /trust to be asked again.") }
     : { status: "warn", line: "waiting: this folder isn't trusted yet", fix: say(w, "I'll ask before my tools start here. /trust asks now.", "Open Elakyn here; I ask once before my tools start.") };
+  if (/chose in setup/i.test(r)) return { status: "warn", line: "off: you chose in setup not to let me use these tools", fix: "Run elakyn setup to switch them back on." };
   if (/ELAKYN_TOOLS=off|tools are off/i.test(r)) return { status: "warn", line: "off for this launch (ELAKYN_TOOLS=off)", fix: "Start Elakyn without ELAKYN_TOOLS=off." };
   if (/without a fence|needs an OS sandbox|Strict mode|UNFENCED/i.test(r))
     return { status: "down", line: "won't start without a sandbox", fix: `${fenceFix(detect().detail)}${w === "app" ? " Or start me with elakyn --unsafe." : ""}` };

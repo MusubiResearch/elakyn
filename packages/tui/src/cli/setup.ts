@@ -8,6 +8,7 @@ import { AGENTS, findAgents } from "./agents.ts";
 import { loginProvider } from "./auth.ts";
 import { loadPrefs, savePrefs } from "./prefs.ts";
 import { spoolAdd } from "./spool.ts";
+import { deepScan, defaultControl } from "./scan.ts";
 import { c, flagValue, hasFlag, mark, say, ttyIO, type IO } from "./term.ts";
 
 export interface SetupOptions { io?: IO; home?: string; name?: string; cwd?: string; escape?: boolean; accounts?: Accounts; install?: (cmd: string) => number }
@@ -40,20 +41,28 @@ export async function setup(o: SetupOptions = {}): Promise<number> {
   else { const e = o.escape === false ? { ok: true, detail: "escape test skipped" } : escapeTest(d.backend);
     console.log(`  ${e.ok ? mark.ok() : mark.fail()} ${d.backend === "bwrap" ? "bubblewrap" : "Seatbelt"}: ${e.ok ? "commands my tools run stay in the project and can't read your keys" : e.detail}${e.ok ? c.dim(` (${e.detail})`) : ""}`); }
 
-  // 4. one assistant: what's underneath, and what's installed
-  console.log(`\n${c.madder("◆")} ${c.bold("One assistant")}`);
-  console.log("  Kin is one assistant, and you only ever talk to her. Underneath, she drives tools from open-source");
-  console.log("  agents as parts of herself: every call goes through her Gate and runs inside the fence. Here's what");
-  console.log("  each one gives her on this machine:");
-  const cwd = o.cwd ?? process.cwd(), found = findAgents(cwd);
-  // Hermes counts as installed when Kin can find the Python it lives in (ELAKYN_HERMES_PYTHON, or the hermes command)
-  const hermesPy = (() => { try { return findHermesPython(cwd); } catch { return undefined; } })();
-  for (const f of found) if (f.id === "hermes" && !f.path && hermesPy) { f.path = hermesPy; f.version = "installed"; }
-  const order = [...found].sort((x, y) => Number(!!AGENTS.find(a => a.id === y.id)?.drives) - Number(!!AGENTS.find(a => a.id === x.id)?.drives));
-  for (const f of order) { const a = AGENTS.find(x => x.id === f.id)!, who = `${a.name}${a.license ? ` (${a.license})` : ""}`;
-    const role = a.drives ? (f.path ? `provides ${a.drives}` : `would provide ${a.drives}`) : "installable; Kin doesn't drive it yet";
-    console.log(`  ${f.path ? mark.ok() : mark.none()} ${f.id.padEnd(9)} ${(f.path ? f.version ?? "installed" : "not installed").padEnd(14)} ${c.dim(`${who}: ${role}`)}`); }
-  const missing = found.filter(f => !f.path).map(f => f.id);
+  // 4. one deep scan, then you choose what Kin controls (read-only: nothing is started or sent)
+  console.log(`\n${c.madder("◆")} ${c.bold("What's on this machine")}`);
+  console.log("  Kin is one assistant. Underneath, she can drive tools from the agents you already have, each call through");
+  console.log("  her Gate and inside the fence. Here's everything I found:");
+  const cwd = o.cwd ?? process.cwd(), sc = await deepScan(a, { cwd });
+  for (const l of sc.local) console.log(`  ${mark.ok()} ${"brain".padEnd(9)} ${l.id}: ${l.models.slice(0, 4).join(", ") || "no models"}${c.dim(" (local)")}`);
+  for (const k of sc.envKeys) console.log(`  ${mark.ok()} ${"key".padEnd(9)} ${k.provider} ${c.dim(`from ${k.variable} (the value stays with you)`)}`);
+  for (const x of sc.agents) { const lic = AGENTS.find(y => y.id === x.id)?.license;
+    const role = x.drives ? (x.installed ? `provides ${x.drives}` : `would provide ${x.drives}`) : "installable; Kin doesn't drive it yet";
+    console.log(`  ${x.installed ? mark.ok() : mark.none()} ${x.id.padEnd(9)} ${(x.installed ? x.version ?? "installed" : "not installed").padEnd(14)} ${c.dim(`${x.name}${lic ? ` (${lic})` : ""}: ${role}`)}`);
+    if (x.mcp.length) console.log(`  ${" ".repeat(12)}${c.dim(`its MCP servers: ${x.mcp.join(", ")}`)}`); }
+  console.log(`  ${sc.fence.startsWith("none") ? mark.fail() : mark.ok()} ${"fence".padEnd(9)} ${sc.fence}`);
+  const control = { ...defaultControl(sc), ...(prefs.control ?? {}) }, ids = Object.keys(control);
+  if (ids.length && io.interactive) {
+    console.log(`\n  ${c.bold("What may Kin control?")}`);
+    ids.forEach((id, i) => console.log(`    ${c.madder(String(i + 1))}  [${control[id] ? "x" : " "}] ${id}${sc.agents.find(x => x.id === id)?.drives ? "" : c.dim(" (listed; she can't drive it yet)")}`));
+    const t = await io.ask("Numbers to switch on or off (Enter keeps these)", ""); if (t === null) return skipped();
+    for (const n of t.split(/[\s,]+/).filter(Boolean)) { const id = ids[Number(n) - 1]; if (id) control[id] = !control[id]; }
+  }
+  prefs = { ...prefs, control }; save();
+  const off = ids.filter(id => !control[id]); if (off.includes("hermes")) console.log(`  ${mark.warn()} Kin won't start Hermes Agent's tools, so she can chat but not edit, search or run commands. elakyn setup changes it.`);
+  const missing = sc.agents.filter(x => !x.installed).map(x => x.id);
   if (missing.length && io.interactive) {
     const ans = await io.ask(`Add one? (${missing.join(", ")})`, ""); if (ans === null) return skipped();
     if (ans) { if (AGENTS.some(x => x.id === ans.toLowerCase())) await spoolAdd(ans, io, o.install); else console.log(`  No agent called ${ans}. Later: elakyn spool add <agent>`); }

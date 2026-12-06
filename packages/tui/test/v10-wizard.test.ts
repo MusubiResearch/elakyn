@@ -36,3 +36,26 @@ test("veterans: Enter keeps the model they have; Esc skips", quiet(async () => {
   const { a } = acct(`http://127.0.0.1:${srv.port}/v1`); await a.probeLocal(); a.setDefault("ollama/qwen3:14b");
   expect(await brain(a, io([""]))).toBe("ollama/qwen3:14b"); expect(await brain(a, io([null]))).toBeNull(); srv.stop();
 }));
+
+// ---- the deep scan: everything at once, read-only, names never values
+import { mkdirSync, writeFileSync } from "node:fs";
+import { mcpServers, deepScan, defaultControl } from "../src/cli/scan.ts";
+test("the scan reads each agent's MCP server names from its own config, never the commands or tokens", () => {
+  const h = mkdtempSync(join(tmpdir(), "elakyn-mcp-")); mkdirSync(join(h, ".config/opencode"), { recursive: true }); mkdirSync(join(h, ".codex")); mkdirSync(join(h, ".hermes"));
+  writeFileSync(join(h, ".config/opencode/opencode.json"), JSON.stringify({ mcp: { github: { command: ["gh-mcp"], environment: { GITHUB_TOKEN: "ghp_SECRETSECRET" } }, figma: {} } }));
+  writeFileSync(join(h, ".claude.json"), JSON.stringify({ mcpServers: { linear: { env: { KEY: "sk-nope" } } } }));
+  writeFileSync(join(h, ".codex/config.toml"), `[mcp_servers.docs]\ncommand = "x"\n[mcp_servers."web search"]\nenv = { T = "tok" }\n`);
+  writeFileSync(join(h, ".hermes/config.yaml"), `model: x\nmcp_servers:\n  notion:\n    command: npx\n    env:\n      TOKEN: secret\n  slack:\n    url: https://x\nother: 1\n`);
+  expect(mcpServers("opencode", h)).toEqual(["github", "figma"]); expect(mcpServers("claude", h)).toEqual(["linear"]);
+  expect(mcpServers("codex", h)).toEqual(["docs", "web search"]); expect(mcpServers("hermes", h)).toEqual(["notion", "slack"]);
+  expect(JSON.stringify(["opencode", "claude", "codex", "hermes"].map(i => mcpServers(i, h)))).not.toMatch(/SECRET|sk-|tok|secret|npx/);
+  expect(mcpServers("grok", h)).toEqual([]);
+});
+test("one scan finds the local brain, env keys by name only, and defaults control to what Kin drives", async () => {
+  const srv = Bun.serve({ port: 0, fetch: () => Response.json({ data: [{ id: "qwen3:14b" }] }) });
+  const { a } = acct(`http://127.0.0.1:${srv.port}/v1`);
+  const s = await deepScan(a, { env: { PATH: "/usr/bin:/bin", NOPE_KEY: "x" } });
+  expect(s.local).toEqual([{ id: "ollama", models: ["qwen3:14b"] }]); expect(JSON.stringify(s)).not.toContain("NOPE");
+  const c = defaultControl({ ...s, agents: [{ id: "hermes", name: "Hermes", installed: true, drives: "edit", mcp: [] }, { id: "codex", name: "Codex", installed: true, mcp: [] }, { id: "grok", name: "Grok", installed: false, mcp: [] }] });
+  expect(c).toEqual({ hermes: true, codex: false }); srv.stop();
+});
