@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { DevCore } from "../src/core.ts";
 import { Gate } from "../src/gate.ts";
 import { ModelLoop } from "../src/loop.ts";
-import { Goals, parseGoal, readVerdict, judgePrompt, JUDGE_SYSTEM, describeGoal, continuation } from "../src/goal.ts";
+import { Goals, parseGoal, readVerdict, judgePrompt, JUDGE_SYSTEM, describeGoal, continuation, driveGoal, type GoalEvent } from "../src/goal.ts";
 import { startMockModel } from "./mock-model.ts";
 
 // parsing: an objective, control words, -- for text that starts with one, --turns
@@ -66,4 +66,20 @@ assert.ok(continuation({ text: "t", criteria: ["c1"], status: "active", turns: 0
   assert.ok(judgePrompt(g, "done").includes("- also cover Windows"));
   assert.ok(continuation(g, "next: write it", ["also cover Windows"]).includes("take it into account, then keep going"));
   gs.save("n", { ...g, status: "paused" }); assert.equal(gs.note("n", "x"), false); }
+// driveGoal, the loop the app runs, with a scripted turn and judge (MOCK: no model). A note said after turn 1 reaches
+// turn 2's prompt and the judge; it ends on done; a preempt (pause/clear/esc) ends it without judging.
+{ const gs = new Goals(mkdtempSync(join(tmpdir(), "goal-"))); gs.set("L", "write the doc");
+  const turns: string[] = [], judged: string[] = [], ev: GoalEvent["kind"][] = []; let inbox: string[] = [];
+  const end = await driveGoal({ goals: gs, session: "L", first: "write the doc",
+    turn: async said => { turns.push(said); if (turns.length === 1) { gs.note("L", "mention Windows"); inbox.push("mention Windows"); } return `draft ${turns.length}`; },
+    judge: async (_s, u) => { judged.push(u); return judged.length < 3 ? '{"verdict":"continue","reason":"step ' + judged.length + '"}' : '{"verdict":"done","reason":"doc written"}'; },
+    preempted: () => false, takeNotes: () => { const f = inbox; inbox = []; return f; }, on: e => ev.push(e.kind) });
+  assert.equal(end?.status, "done"); assert.equal(end?.turns, 3); assert.equal(turns.length, 3);
+  assert.ok(turns[1].includes("- mention Windows") && !turns[2].includes("- mention Windows"), "a note is folded in once, on the next step");
+  assert.ok(judged[1].includes("- mention Windows"), "the judge sees the note");
+  assert.deepEqual(ev.filter(k => k === "stop").length, 1);
+  gs.set("P", "g"); let n = 0; const r = await driveGoal({ goals: gs, session: "P", first: "g", turn: async () => "x", judge: async () => { n++; return null; }, preempted: () => true, takeNotes: () => [] });
+  assert.equal(r, undefined); assert.equal(n, 0, "a preempted goal isn't judged");
+  gs.set("B", "g", 2); const b = await driveGoal({ goals: gs, session: "B", first: "g", turn: async () => "x", judge: async () => "garbage", preempted: () => false, takeNotes: () => [] });
+  assert.equal(b?.status, "paused"); assert.match(b!.why!, /all 2 turns/, "an unreadable judge fails open and the budget stops it"); }
 console.log("goal: ok");

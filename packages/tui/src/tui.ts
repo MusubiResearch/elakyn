@@ -3,7 +3,7 @@
 // (ELAKYN_BASE_URL / ELAKYN_MODEL / ELAKYN_API_KEY pick the model; ELAKYN_MODELS="a,b,c" seeds the model list)
 import { createCliRenderer } from "@opentui/core"; import { join, relative, resolve } from "node:path"; import { readdirSync, readFileSync, statSync } from "node:fs";
 import { App, type Slash } from "./app.ts"; import { applyTheme, palettes, theme } from "./theme.ts"; import { writeFileSync, mkdirSync } from "node:fs";
-import { DiskCore, defaultHome, Goals, GOAL_MAX_TURNS, parseGoal, describeGoal, readVerdict, judgePrompt, JUDGE_SYSTEM, continuation, ModelLoop, Gate, wake, Idle, dreamJob, SkillStore, reflectJob, tidyJob, prepJob, SessionStore, ago, type Msg,
+import { DiskCore, defaultHome, Goals, GOAL_MAX_TURNS, parseGoal, describeGoal, driveGoal, ModelLoop, Gate, wake, Idle, dreamJob, SkillStore, reflectJob, tidyJob, prepJob, SessionStore, ago, type Msg,
   Accounts, Catalog, defaultKeyring, clean, hasSecret, redactSecrets, modeFrom, describeSandbox, detectSandbox, MODES, type SandboxMode,
   WebAccess, WEB_PROVIDERS, loadWebChoice, saveWebChoice, webKeyId, checkSecret, TrustStore } from "../../kin/src/index.ts";
 import { Body, kinTurn, showStatus, trustQuestion } from "./body.ts"; import { SLASH } from "./commands.ts";
@@ -87,7 +87,7 @@ async function attach(mentions: string[]): Promise<string> {
 const slash: Slash[] = SLASH;
 app = new App(r, {
   files, onThread: t => core.journal("thread.open", { thread: t }),
-  onInterrupt: th => stoppers.get(th)?.abort(),
+  onInterrupt: th => { if (goalRunning.has(th)) goalStop(th, "you pressed esc"); stoppers.get(th)?.abort(); },
   sessions: () => sessions.list().map(s => ({ id: s.id, title: s.title, age: ago(s.updated), turns: s.turns, thread: s.thread })),
   onResume: id => bringBack(id),
   onPin: () => { try { mkdirSync(defaultHome(), { recursive: true }); prefs = { ...prefs, pins: { ...(prefs.pins ?? {}), [process.cwd()]: app.pinned } }; writeFileSync(prefsPath, JSON.stringify(prefs, null, 2), { mode: 0o600 }); } catch {} },
@@ -158,12 +158,13 @@ async function goalCmd(arg: string, thread: string) {
   const note = (t: string) => app.say("note", t, thread);
   if (c.op === "show" || c.op === "status") return note(describeGoal(g));
   if (c.op === "clear") { goals.clear(id); goalPreempt.add(thread); stoppers.get(thread)?.abort(); core.journal("goal.clear", { thread }); return note("Goal cleared."); }
-  if (c.op === "pause") { if (!g) return note(describeGoal(g)); goals.save(id, { ...g, status: "paused", why: "you paused it" }); goalPreempt.add(thread); return note(`Paused at ${g.turns}/${g.max} turns. /goal resume carries on.`); }
+  if (c.op === "pause") { if (!g) return note(describeGoal(g)); goalStop(thread, "you paused it"); return note(`Paused at ${g.turns}/${g.max} turns${stoppers.has(thread) ? ", after the step I'm on" : ""}. /goal resume carries on.`); }
   if (c.op === "add") { if (!g || !c.arg) return note(g ? "Add what? /goal add <criterion>" : describeGoal(g)); goals.save(id, { ...g, criteria: [...g.criteria, c.arg] }); return note(`Added: ${c.arg}`); }
   if (c.op === "criteria") return note(g?.criteria.length ? g.criteria.map((x, i) => `${i + 1}. ${x}`).join("\n") : "No extra criteria. /goal add <criterion> adds one.");
   if (c.op === "remove") { if (!g) return note(describeGoal(g)); const n = Number(c.arg);
     const criteria = c.arg === "all" ? [] : g.criteria.filter((_, i) => i !== n - 1); goals.save(id, { ...g, criteria }); return note(criteria.length === g.criteria.length ? "No criterion with that number." : "Removed."); }
   if (c.op === "resume") { if (!g) return note(describeGoal(g)); if (g.status === "done") return note("That goal is done. Set a new one with /goal <objective>.");
+    if (goalRunning.has(thread) || stoppers.has(thread)) return note(g.status === "active" ? "It's already running. /goal pause stops it." : "I'm finishing the step I was on. Resume again in a moment.");
     goals.save(id, { ...g, status: "active", why: undefined, reasons: [], max: g.turns >= g.max ? g.turns + GOAL_MAX_TURNS : g.max });
     return runGoal(thread, `Carry on with the goal: ${g.text}`); }
   if (c.op === "set") {
@@ -172,24 +173,21 @@ async function goalCmd(arg: string, thread: string) {
     return runGoal(thread, c.text);
   }
 }
+/** Pause or esc: the goal is marked paused on disk (so /goal status and /resume tell the truth) and the loop stops. */
+function goalStop(thread: string, why: string) { const id = sid(thread), g = goals.get(id); if (g?.status === "active") goals.save(id, { ...g, status: "paused", why }); goalPreempt.add(thread); }
 async function runGoal(thread: string, first: string) {
   const id = sid(thread); goalRunning.add(thread); goalPreempt.delete(thread);
   try {
-    let said = first;
-    for (;;) {
-      const reply = await converse(thread, said);
-      if (goalPreempt.has(thread) || reply === undefined) return;
-      const g = goals.get(id); if (!g || g.status !== "active") return;
-      app.busy("checking the goal", thread);
-      const v = readVerdict(await loop.ask(JUDGE_SYSTEM, judgePrompt({ ...g, turns: g.turns + 1 }, reply)).catch(() => null));
-      app.busy(undefined, thread); if (goalPreempt.has(thread)) return;
-      const r = goals.step(id, v); core.journal("goal.judged", { thread, verdict: v.verdict, turn: r.g.turns });
-      if (r.next === "stop") {
-        const s = r.g; app.say("note", s.status === "done" ? `Goal achieved: ${s.why}` : s.status === "blocked" ? `Goal paused, it needs you: ${s.why}` : `Goal paused (${s.turns}/${s.max} turns): ${s.why}. /goal resume carries on.`, thread); return; }
-      const fresh = goalInbox.get(thread) ?? []; goalInbox.delete(thread);
-      app.say("note", `Continuing toward the goal (${r.g.turns}/${r.g.max}): ${v.reason}`, thread); said = fresh.length ? continuation(r.g, v.reason, fresh) : r.prompt;
-    }
-  } finally { goalRunning.delete(thread); goalInbox.delete(thread); }
+    await driveGoal({ goals, session: id, first, turn: said => converse(thread, said), judge: (sys, u) => loop.ask(sys, u),
+      preempted: () => goalPreempt.has(thread),
+      takeNotes: () => { const f = goalInbox.get(thread) ?? []; goalInbox.delete(thread); return f; },
+      on: e => {
+        if (e.kind === "checking") app.busy("checking the goal", thread);
+        else if (e.kind === "judged") { app.busy(undefined, thread); core.journal("goal.judged", { thread, verdict: e.verdict.verdict, turn: e.g.turns }); }
+        else if (e.kind === "continue") app.say("note", `Continuing toward the goal (${e.g.turns}/${e.g.max}): ${e.reason}`, thread);
+        else { const s = e.g; app.say("note", s.status === "done" ? `Goal achieved: ${s.why}` : s.status === "blocked" ? `Goal paused, it needs you: ${s.why}` : `Goal paused (${s.turns}/${s.max} turns): ${s.why}. /goal resume carries on.`, thread); }
+      } });
+  } finally { app.busy(undefined, thread); goalRunning.delete(thread); goalInbox.delete(thread); }
 }
 
 app.setPins(prefs.pins?.[process.cwd()] ?? []);

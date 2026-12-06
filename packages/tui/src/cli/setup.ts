@@ -2,7 +2,7 @@
 // Kin is underneath (one assistant driving open-source agents' tools), with each one's install state.
 // Re-runnable (it shows what's already set and Enter keeps it), and Esc at any question skips the rest.
 // Without a terminal (or with --non-interactive) it asks nothing: it saves --name if given and reports the rest.
-import { Accounts, defaultHome, defaultKeyring, detectSandbox, escapeTest, fenceFix, findHermesPython, modeFrom, type SandboxMode } from "../../../kin/src/index.ts";
+import { Accounts, brainFor, checkToolUse, describeToolCheck, defaultHome, defaultKeyring, detectSandbox, escapeTest, fenceFix, findHermesPython, modeFrom, type SandboxMode } from "../../../kin/src/index.ts";
 import { VERSION } from "../version.ts";
 import { AGENTS, findAgents } from "./agents.ts";
 import { loginProvider } from "./auth.ts";
@@ -113,7 +113,15 @@ async function pickModel(a: Accounts, io: IO, id: string, def?: string): Promise
   ms.forEach((m, i) => console.log(`    ${c.madder(String(i + 1))}  ${m}`));
   const n = await io.ask("Which model?", String(Math.max(1, ms.indexOf(def ?? "") + 1))); if (n === null) return null;
   const m = /^\d+$/.test(n) ? ms[Number(n) - 1] : ms.find(x => x === n || x.endsWith("/" + n)); if (!m) return undefined;
-  a.setDefault(m); console.log(`  ${mark.ok()} thinking with ${m}`); return m;
+  a.setDefault(m); console.log(`  ${mark.ok()} thinking with ${m}`);
+  // a local model gets a live tool-call check (small ones often fake calls). Only for models on this machine, the same
+  // hosts probeLocal already asks; a hosted model is never called from setup.
+  if (a.provider(id)?.local && process.env.ELAKYN_NO_TOOLCHECK !== "1") {
+    console.log(`  ${c.dim("checking that it can really use tools (one short private question)…")}`);
+    const r = await checkToolUse(brainFor(a.route(m)), { signal: AbortSignal.timeout(120_000) });
+    console.log(`  ${r.ok ? mark.ok() : mark.warn()} ${describeToolCheck(m, r)}`);
+  }
+  return m;
 }
 
 export async function setupCommand(argv: string[]): Promise<number> {

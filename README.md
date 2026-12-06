@@ -5,7 +5,7 @@
 <p align="center">
   <a href="docs/architecture.md"><img src="https://img.shields.io/badge/Docs-architecture%20%C2%B7%20config%20%C2%B7%20security-D8432F?style=for-the-badge" alt="Docs"></a>
   <a href="https://github.com/MusubiResearch/elakyn/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/MusubiResearch/elakyn/ci.yml?style=for-the-badge&label=CI" alt="CI"></a>
-  <a href="https://github.com/MusubiResearch/elakyn/releases"><img src="https://img.shields.io/badge/Release-v0.9.0%20preview-ECE9E3?style=for-the-badge" alt="Release"></a>
+  <a href="https://github.com/MusubiResearch/elakyn/releases"><img src="https://img.shields.io/badge/Release-v0.10.0-ECE9E3?style=for-the-badge" alt="Release"></a>
   <a href="https://musubiresearch.com"><img src="https://img.shields.io/badge/Built%20by-Musubi%20Research-10132B?style=for-the-badge" alt="Built by Musubi Research"></a>
 </p>
 
@@ -26,7 +26,7 @@ Bring your own brain: your own key for any OpenAI-compatible or Anthropic API, a
 
 <p align="center"><img src="docs/img/working.png" alt="Kin working in the Elakyn terminal" width="90%"></p>
 
-> **Status: v0.9 preview, One Body in progress.** Kin drives a fenced Hermes organ end to end, and the OpenCode organ is next. Expect rough edges and breaking changes.
+> **Status: v0.10.0, One Body in progress.** Kin drives a fenced Hermes organ end to end, and the OpenCode organ is next. Expect rough edges and breaking changes.
 
 ---
 
@@ -38,7 +38,7 @@ Bring your own brain: your own key for any OpenAI-compatible or Anthropic API, a
 curl -fsSL https://elakyn.musubiresearch.com/install.sh | bash
 ```
 
-The installer picks the build for your machine, checks its SHA-256 against the release's `SHASUMS256.txt`, and installs it to `~/.elakyn`. It needs no Bun, Node or git. It adds `~/.elakyn/bin` to your PATH, offers to install `bubblewrap` on Linux (one y/N, never silent), then runs `elakyn setup`. Pin a version with `bash -s 0.9.0`, or see **[docs/install.md](docs/install.md)** for every option.
+The installer picks the build for your machine, checks its SHA-256 against the release's `SHASUMS256.txt`, and installs it to `~/.elakyn`. It needs no Bun, Node or git. It adds `~/.elakyn/bin` to your PATH, offers to install `bubblewrap` on Linux (one y/N, never silent), then runs `elakyn setup`. Pin a version with `bash -s 0.10.0`, or see **[docs/install.md](docs/install.md)** for every option.
 
 ### From source
 

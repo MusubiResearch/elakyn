@@ -34,8 +34,9 @@ export const JUDGE_SYSTEM = [
   "You judge whether an assistant has finished a standing goal. You are strict and conservative.",
   "Answer with one line of JSON and nothing else: {\"verdict\":\"done\"|\"continue\"|\"blocked\",\"reason\":\"<one short sentence>\"}.",
   "done: the last reply shows concrete evidence (a passing test, the output, the file changed) that the goal and every criterion are met. A claim without evidence is not done.",
-  "blocked: it cannot go on without the user (a decision, a password, an approval, something outside its reach), or it said so.",
-  "continue: anything else. Name in the reason the next concrete step.",
+  "continue: the work is not finished yet, or the last reply missed something, got something wrong, or ignored a requirement or a note. The assistant can fix that itself on its next step, so this is continue, never blocked. Name in the reason the next concrete step.",
+  "blocked: ONLY when the assistant cannot take another step without the user: it asked the user a question, it needs a decision, a password, an approval or access only the user can give, or it said it is stuck and needs help. Mistakes and missing work are never blocked.",
+  "When unsure between continue and blocked, answer continue.",
 ].join("\n");
 
 export function judgePrompt(g: GoalState, lastReply: string): string {
@@ -78,6 +79,36 @@ export class Goals {
     if (g.turns >= g.max) return end("paused", `used all ${g.max} turns`);
     if (g.reasons.length >= GOAL_STALL && new Set(g.reasons.map(r => r.toLowerCase())).size === 1) return end("paused", `stuck on the same thing ${GOAL_STALL} rounds running: ${v.reason}`);
     this.save(session, g); return { next: "continue", prompt: continuation(g, v.reason), g };
+  }
+}
+
+/** What the loop reports as it goes, so the terminal app (or a test) can show it. */
+export type GoalEvent =
+  | { kind: "checking" }
+  | { kind: "judged"; verdict: Verdict; g: GoalState }
+  | { kind: "continue"; reason: string; g: GoalState; notes: string[] }
+  | { kind: "stop"; g: GoalState };
+/** The goal loop itself, shared by the terminal app and the live test so both exercise the same code: take a turn, ask
+ *  the judge, apply the verdict, fold in anything you said meanwhile, and go again until it stops. Returns the goal as
+ *  it ended (undefined when it was cleared, paused or stopped from outside). */
+export async function driveGoal(o: {
+  goals: Goals; session: string; first: string;
+  turn: (said: string) => Promise<string | undefined>;
+  judge: (system: string, user: string) => Promise<string | null>;
+  preempted: () => boolean; takeNotes: () => string[]; on?: (e: GoalEvent) => void;
+}): Promise<GoalState | undefined> {
+  let said = o.first;
+  for (;;) {
+    const reply = await o.turn(said);
+    if (o.preempted() || reply === undefined) return undefined;
+    const g = o.goals.get(o.session); if (!g || g.status !== "active") return undefined;
+    o.on?.({ kind: "checking" });
+    const v = readVerdict(await o.judge(JUDGE_SYSTEM, judgePrompt({ ...g, turns: g.turns + 1 }, reply)).catch(() => null));
+    if (o.preempted()) return undefined;
+    const r = o.goals.step(o.session, v); o.on?.({ kind: "judged", verdict: v, g: r.g });
+    if (r.next === "stop") { o.on?.({ kind: "stop", g: r.g }); return r.g; }
+    const fresh = o.takeNotes(); o.on?.({ kind: "continue", reason: v.reason, g: r.g, notes: fresh });
+    said = fresh.length ? continuation(r.g, v.reason, fresh) : r.prompt;
   }
 }
 
