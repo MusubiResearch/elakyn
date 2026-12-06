@@ -257,7 +257,7 @@ finish() { # version
   if [ "$INTERACTIVE" = 1 ]; then
     printf '\n'; "$LINK" setup < /dev/tty || note "Setup didn't finish. Run elakyn setup any time."
   else
-    note "Next: elakyn setup (your name, a provider, the fence, your agents)"
+    note "Next: type elakyn. The first launch sets you up: your name, a brain (a local model first, or your own key), then what Kin may control."
   fi
   case ":$PATH:" in *":$BIN_DIR:"*) ;; *) note "Open a new terminal, or run: export PATH=\"$(path_expr):\$PATH\"" ;; esac
 }

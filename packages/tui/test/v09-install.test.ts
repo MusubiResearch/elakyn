@@ -48,7 +48,7 @@ test("a full install: checksum, versioned folder, atomic link, owner-only skelet
   // the line it writes really puts ~/.elakyn/bin on PATH, once, even when sourced twice
   const p = spawnSync("bash", ["-c", `. "$HOME/.bashrc"; . "$HOME/.bashrc"; echo "$PATH"`], { encoding: "utf8", env: { HOME: home, PATH: "/usr/bin:/bin" } }).stdout.trim();
   expect(p).toBe(`${kin("bin")}:/usr/bin:/bin`);
-  expect(r.out).toContain("Next: elakyn setup"); // no terminal, so setup isn't run
+  expect(r.out).toContain("Next: type elakyn. The first launch sets you up"); // no terminal, so setup isn't run
 }, 60000);
 
 test("a checksum mismatch is refused and installs nothing", () => {
