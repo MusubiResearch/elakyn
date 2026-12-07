@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.11.0 (2026-12-06)
 - **MCP servers' network goes through the checkpoint.** In `~/.elakyn/mcp.json`, `"network"` can be `"locked"` (only the hosts in `"allow"`), `"neighborhood"`, `"open"`, or `true` (open). The server's fence has no network either way; a bridge inside it carries its proxy traffic to Kin's checkpoint, which blocks red hosts and logs every request to the Watcher. A tool result says when the checkpoint stopped something during that call.
 - **Real MCP servers tested live in bubblewrap:** the reference filesystem server (reads and writes in the project; refuses a path outside it) and the reference fetch server (a page fetched through the checkpoint; a paste site stopped as red; a host outside the locked allow list stopped). `npm run test:live-mcp` (needs internet).
 - **Symbol search with a real language server.** OpenCode answers symbol search only once its own agent has started a language server, which Kin never uses, so `find_symbol` now comes from a language server Kin runs herself, fenced with no network, never downloaded: the project's own TypeScript 7 (`tsc --lsp --stdio`, since TypeScript 7 has no tsserver), else typescript-language-server, pyright, gopls or rust-analyzer from your PATH. Tested live with TypeScript 5.9 and 7.0.2 (`npm run test:live-ts7`). `ELAKYN_LSP=off` skips it.
