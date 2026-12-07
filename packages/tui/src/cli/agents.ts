@@ -7,7 +7,7 @@ export interface Agent { id: string; name: string; bin: string; install: string;
   /** What Kin drives of it as her own tools today (shown in setup and doctor --details only). Unset: she doesn't yet. */
   drives?: string; license?: string }
 export const AGENTS: Agent[] = [
-  { id: "opencode", name: "OpenCode", bin: "opencode", install: "curl -fsSL https://opencode.ai/install | bash", from: "https://opencode.ai/install", spool: true, license: "MIT" },
+  { id: "opencode", name: "OpenCode", bin: "opencode", install: "curl -fsSL https://opencode.ai/install | bash", from: "https://opencode.ai/install", spool: true, license: "MIT", drives: "code search (text, files and symbols)" },
   { id: "claude", name: "Claude Code", bin: "claude", install: "npm install -g @anthropic-ai/claude-code", from: "https://www.npmjs.com/package/@anthropic-ai/claude-code", needs: "npm", spool: false },
   { id: "codex", name: "Codex CLI", bin: "codex", install: "npm install -g @openai/codex", from: "https://www.npmjs.com/package/@openai/codex", needs: "npm", spool: false },
   { id: "grok", name: "Grok Build", bin: "grok", install: "curl -fsSL https://x.ai/cli/install.sh | bash", from: "https://x.ai/cli/install.sh", spool: false },

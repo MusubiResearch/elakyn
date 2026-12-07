@@ -3,7 +3,7 @@
 // (ELAKYN_BASE_URL / ELAKYN_MODEL / ELAKYN_API_KEY pick the model; ELAKYN_MODELS="a,b,c" seeds the model list)
 import { createCliRenderer } from "@opentui/core"; import { join, relative, resolve } from "node:path"; import { readdirSync, readFileSync, statSync } from "node:fs";
 import { App, type Slash } from "./app.ts"; import { applyTheme, palettes, theme } from "./theme.ts"; import { writeFileSync, mkdirSync } from "node:fs";
-import { DiskCore, defaultHome, Goals, GOAL_MAX_TURNS, parseGoal, describeGoal, driveGoal, ModelLoop, Gate, wake, Idle, dreamJob, SkillStore, reflectJob, tidyJob, prepJob, SessionStore, ago, type Msg,
+import { DiskCore, defaultHome, Goals, GOAL_MAX_TURNS, parseGoal, describeGoal, driveGoal, ModelLoop, Gate, wake, Idle, dreamJob, SkillStore, reflectJob, Pool, poolJob, poolList, loadProfiles, profileOf, tidyJob, prepJob, SessionStore, ago, type Msg,
   Accounts, Catalog, defaultKeyring, clean, hasSecret, redactSecrets, modeFrom, describeSandbox, detectSandbox, MODES, type SandboxMode,
   WebAccess, WEB_PROVIDERS, loadWebChoice, saveWebChoice, webKeyId, checkSecret, TrustStore } from "../../kin/src/index.ts";
 import { Body, kinTurn, showStatus, trustQuestion } from "./body.ts"; import { SLASH } from "./commands.ts";
@@ -41,13 +41,14 @@ const gate = new Gate(core, { ask: (e, why) => e.t === "trust" ? trustAsk(e, why
 // the OS fence her tools run in: workspace (default), read-only, strict, or off. Env wins for one launch; /sandbox saves it.
 let sandboxMode: SandboxMode = (() => { try { return modeFrom(process.env.ELAKYN_SANDBOX ?? prefs.sandbox); } catch { return "workspace"; } })();
 const saveSandbox = (m: SandboxMode) => { try { mkdirSync(defaultHome(), { recursive: true }); prefs = { ...prefs, sandbox: m }; writeFileSync(prefsPath, JSON.stringify(prefs, null, 2)); } catch {} };
-const loop = new ModelLoop(core, gate, () => skills.activeSkills());
+const loop = new ModelLoop(core, gate, () => skills.activeSkills()); const pool = new Pool(join(defaultHome(), "pool.jsonl")); loop.setPool(pool);
 const keyring = defaultKeyring(defaultHome());
 const accounts = new Accounts({ home: defaultHome(), keyring, journal: (k, b) => core.journal(k, b),
   allow: url => gate.check({ t: "network", url }, { quiet: true }) }); // listing models never prompts; it falls back to the catalog
 loop.setRouter(ref => accounts.route(ref)); if (accounts.defaultModel) loop.setModel(accounts.defaultModel); const histories = new Map<string, Msg[]>(); const hist = (t: string) => histories.get(t) ?? (histories.set(t, []), histories.get(t)!);
 // her hands: the organs (Hermes's file, search and shell tools for now), started on first use. ELAKYN_TOOLS=off answers without them.
-const body = new Body({ core, gate, cwd: process.cwd(), home: defaultHome(), keyring, sandbox: () => sandboxMode, unsafe }); let toldWeaker = false;
+const body = new Body({ core, gate, cwd: process.cwd(), home: defaultHome(), keyring, sandbox: () => sandboxMode, unsafe,
+  helpers: { pool, route: ref => accounts.route(ref), own: () => loadProfiles(join(defaultHome(), "models.json"))[loop.modelName] ?? profileOf(loop.modelName, { local: /^(ollama|lmstudio|llamacpp)\//.test(loop.modelName) }) } }); let toldWeaker = false;
 // off for this launch (ELAKYN_TOOLS=off), or because you chose in setup not to let her drive Hermes Agent's tools
 const toolsOff = () => process.env.ELAKYN_TOOLS === "off" ? "tools are off for this launch (ELAKYN_TOOLS=off)"
   : prefs.control?.hermes === false ? "tools are off: you chose in setup not to let me use Hermes Agent's tools" : undefined;
@@ -120,6 +121,7 @@ app = new App(r, {
     if (cmd === "/grants") { app.say("note", gate.list().join("\n") || "No standing grants."); return; }
     if (cmd === "/revoke") { gate.revoke(); app.say("note", "All grants revoked. /trust revoke also forgets this folder's trust."); return refresh(); }
     if (cmd === "/trust") return trustCmd(arg);
+    if (cmd === "/pool") { app.say("note", poolList(pool).join("\n") || "The pool is empty. It fills as helpers work."); return; }
     if (cmd === "/skills") { app.say("note", `active: ${skills.active.map(s => s.name).join(", ") || "none"}\nwaiting: ${skills.pending.map(s => s.name).join(", ") || "none"}`); return; }
     if (cmd === "/adopt" || cmd === "/reject") {
       const ok = cmd === "/adopt" ? skills.adopt(arg) : skills.reject(arg); core.journal("decision.settled", { id: `skill:${arg}`, answer: cmd.slice(1) });
@@ -320,7 +322,7 @@ if (resumeArg !== undefined || wantContinue) { // -c: the latest here · --resum
   else { app.home({ where, version: SHORT, brief: ["No saved session matched, so here's a fresh start."], sessions: recent }); }
 } else app.home({ where, version: SHORT, brief: !w.ok ? [w.brief[0]] : [...(unsafe ? ["Started with --unsafe: if there's no sandbox here, my tools run unfenced."] : []), ...(w.brief.length ? ["While you were away", ...w.brief.slice(0, 3)] : ["I'm awake. What are we working on?"])], sessions: recent });
 if (wantDash) setTimeout(() => app.openDash(), 50);
-const idle = new Idle(core).add(tidyJob()).add(reflectJob(skills, loop)).add(dreamJob(skills, loop)).add(prepJob([], gate, skills));
+const idle = new Idle(core).add(tidyJob()).add(reflectJob(skills, loop)).add(poolJob(pool, skills)).add(dreamJob(skills, loop)).add(prepJob([], gate, skills));
 setInterval(async () => {
   const h = (Date.now() - lastTalk) / 3.6e6; if (app.waitingOnYou) return;
   app.setStatus({ idle: h < 0.25 ? "awake" : h < 1 ? "tidying" : h < 6 ? "reflecting" : h < 24 ? "dreaming" : "prepping" });

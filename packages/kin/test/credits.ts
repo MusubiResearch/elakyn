@@ -79,7 +79,7 @@ try {
       const v = spawnSync("bwrap", ["--version"], { encoding: "utf8" }).stdout.trim().split(/\s+/)[1];
       const f = fenceInfo(process.env, d, undefined, root); assert.equal(f.version, v, "bwrap's own --version");
       const row = (await builtOn({ cwd: root, env: process.env, detected: d })).find(p => p.id === "fence")!;
-      assert.equal(row.title, "bubblewrap"); assert.ok(row.lines[0].startsWith(`${v} · LGPL-2.0-or-later`), row.lines[0]);
+      assert.equal(row.title, "bubblewrap"); assert.ok(new RegExp(`^${v.replace(/\./g, "\\.")} · LGPL-2\\.[01]-or-later`).test(row.lines[0]), row.lines[0]); // Debian lists 2.0+ or 2.1+ by release
       assert.equal(fenceInfo({ PATH: "/nonexistent" }, d, "", root).version, "not found on PATH");
     }
     const none = (await builtOn({ cwd: root, env: { PATH: "/nonexistent" }, detected: { backend: "none", detail: "bubblewrap isn't installed" }, notice: "" })).find(p => p.id === "fence")!;

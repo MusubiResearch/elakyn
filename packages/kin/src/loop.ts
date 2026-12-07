@@ -4,6 +4,7 @@ import type { Gate } from "./gate.ts";
 import type { Solver, Proposal } from "./dream.ts";
 import type { Drafter, TaskEnd } from "./reflect.ts";
 import type { Route } from "./auth/accounts.ts";
+import { poolNote, type Pool } from "./pool.ts";
 import type { Brain } from "./brain/brain.ts"; import { act, TOOL_GUIDE, type ActEvents, type ActResult } from "./act.ts"; import type { OrganRegistry } from "./organs/registry.ts"; import { brainFor } from "./brain/sources.ts"; import { MusubiBrain } from "./brain/musubi.ts";
 export interface Msg { role: "system" | "user" | "assistant"; content: string }
 export interface Loop { turn(history: Msg[]): Promise<string> }
@@ -27,7 +28,13 @@ export class ModelLoop implements Loop, Solver, Drafter {
     if (this.router && this.model.includes("/")) return brainFor(this.router(this.model));
     return brainFor({ provider: "env", model: this.model, base: this.base, key: process.env.ELAKYN_API_KEY });
   }
-  private system(skills: string[]) { return KIN_SYSTEM + (skills.length ? "\n\nSkills you have learned:\n- " + skills.join("\n- ") : ""); }
+  private pool?: Pool; private lastAsk = "";
+  /** The shared pool: Kin reads the same lessons her helpers do. */
+  setPool(p: Pool) { this.pool = p; }
+  private system(skills: string[]) {
+    const tips = this.pool && this.lastAsk ? poolNote(this.pool.recall(this.lastAsk, 3), "large") : "";
+    return KIN_SYSTEM + (skills.length ? "\n\nSkills you have learned:\n- " + skills.join("\n- ") : "") + (tips ? "\n\n" + tips : ""); }
+  private note(history: Msg[]) { this.lastAsk = [...history].reverse().find(m => m.role === "user")?.content.slice(0, 2000) ?? ""; }
   /** Gate the brain's host (a brain with no host, like the Musubi placeholder, makes no call). */
   private async reach(b: Brain, quiet = false) { return !b.base || (await this.gate.check({ t: "network", url: b.base }, { quiet })); }
   private async call(messages: Msg[], quiet: boolean): Promise<string | null> {
@@ -36,14 +43,14 @@ export class ModelLoop implements Loop, Solver, Drafter {
     this.core.journal("model.call", { model: this.model, source: b.source, idle: quiet });
     return (await b.chat({ messages })).content;
   }
-  async turn(history: Msg[]) {
+  async turn(history: Msg[]) { this.note(history);
     return (await this.call([{ role: "system", content: this.system(this.skills()) }, ...history], false)) ?? "I wasn't allowed to reach the model, so I'll stay quiet.";
   }
   /** One plain question with its own system prompt and no skills (the /goal judge). through the Gate like any turn; null if it refused the brain's host. */
   async ask(system: string, user: string): Promise<string | null> { return this.call([{ role: "system", content: system }, { role: "user", content: user }], false); }
   /** Same as turn(), but hands each piece of text to onToken as it arrives (for the TUI). */
   /** signal: the TUI's esc. Aborting ends the stream; what arrived so far is returned. */
-  async stream(history: Msg[], onToken: (t: string) => void, signal?: AbortSignal): Promise<string> {
+  async stream(history: Msg[], onToken: (t: string) => void, signal?: AbortSignal): Promise<string> { this.note(history);
     const b = this.brain();
     if (!(await this.reach(b))) { const m = "I wasn't allowed to reach the model, so I'll stay quiet."; onToken(m); return m; }
     this.core.journal("model.call", { model: this.model, source: b.source, idle: false, stream: true });
@@ -54,7 +61,7 @@ export class ModelLoop implements Loop, Solver, Drafter {
   }
   /** A turn that can use tools: the model asks, the registry routes by capability, the Gate decides. The model's host
    *  is checked once per turn; every tool call is checked on its own. */
-  async act(history: Msg[], registry: OrganRegistry, events: ActEvents = {}, signal?: AbortSignal): Promise<ActResult> {
+  async act(history: Msg[], registry: OrganRegistry, events: ActEvents = {}, signal?: AbortSignal): Promise<ActResult> { this.note(history);
     const b = this.brain();
     if (!(await this.reach(b))) { const m = "I wasn't allowed to reach the model, so I'll stay quiet."; events.onToken?.(m, 0); return { content: m, messages: [], steps: 0, calls: 0, stopped: "done" }; }
     this.core.journal("model.call", { model: this.model, source: b.source, idle: false, stream: true, tools: registry.tools().length });

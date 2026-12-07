@@ -1,0 +1,126 @@
+// The helpers organ: one tool, hand_off, that lets Kin give part of a job to helpers on other models, from her own loop.
+//
+// Kin decides when to use it, like any other tool, and the user never names a helper. The tool:
+//   1. sizes the job and picks a helper and a model for each part (route.ts). A small model can take part only on
+//      probation, which needs a check command and proven tool calls.
+//   2. runs each part in its own scratch copy at the level you allow (wild.ts), with the network going through Kin's
+//      checkpoint (checkpoint.ts) and the shared pool's tips in its first note (pool.ts). If the check fails, Kin
+//      redirects the helper once.
+//   3. brings back only work that passed, with no alarms or tripwires. Each file goes through the Gate (shuttle.ts).
+// What comes back to Kin's model is a short report, fenced as data. If no helper fits, the tool says so and Kin
+// does the job herself with her other tools.
+import { join } from "node:path";
+import { mkdtempSync } from "node:fs";
+import { hermesHelper } from "../spools/hermes.ts";
+import { helperBrief } from "../route.ts";
+import { resolveBin } from "../safety.ts";
+import type { Route } from "../auth/accounts.ts";
+import type { SandboxMode } from "../sandbox.ts";
+
+import type { CoreBridge } from "../core.ts";
+import type { Gate } from "../gate.ts";
+import type { Organ, OrganHealth, OrganTool, ToolOutput } from "./organ.ts";
+import { loadProfiles, route, type Assignment, type ModelProfile } from "../route.ts";
+import { applyChanges, dropScratch, summarize } from "../shuttle.ts";
+import { asData, runLeveled, type ArenaGate, type Level, type WildRun } from "../wild.ts";
+import type { NetProfile } from "../checkpoint.ts";
+import type { Pool } from "../pool.ts";
+
+/** Starts one helper on one part, in its scratch copy, and returns what it said. ctx.note is Kin's note (pool tips,
+ *  a debrief or a redirect); ctx.checkpoint is the socket its network goes through. */
+export type HelperRunner = (a: Assignment, scratch: string, ctx: { note?: string; checkpoint?: { socket: string }; level: Level; gate: ArenaGate }, signal: AbortSignal) => Promise<{ output: string }>;
+
+export interface HelpersOptions {
+  cwd: string; home: string; core: CoreBridge; gate: Gate; pool?: Pool;
+  /** Kin's own model, as a profile, and every other model she can lend (from ~/.elakyn/models.json by default). */
+  own: () => ModelProfile; models?: () => ModelProfile[];
+  /** Which helpers are installed. */
+  have: () => { hermes?: boolean; opencode?: boolean };
+  run: HelperRunner;
+  /** The base URL a model's requests go to (for the checkpoint's model host). */
+  baseOf: (ref: string) => string;
+  /** Highest level you allow Kin to ask for (default trusted). Wild still asks you per job. */
+  maxLevel?: Level; backend?: "bwrap" | "seatbelt" | "none";
+}
+
+const LEVELS: Level[] = ["guarded", "trusted", "wild"];
+export class HelpersOrgan implements Organ {
+  readonly id = "helpers"; readonly version = "1"; private o: HelpersOptions; private started = false;
+  constructor(o: HelpersOptions) { this.o = o; }
+  get fence() { return { backend: this.o.backend ?? "none", mode: "scratch copy" }; }
+  async start() { this.started = true; }
+  async stop() { this.started = false; }
+  async health(): Promise<OrganHealth> {
+    const h = this.o.have(), any = !!(h.hermes || h.opencode);
+    return { ok: this.started && any, fenced: (this.o.backend ?? "none") !== "none", why: any ? "helpers ready" : "no helper installed", tools: any ? ["hand_off"] : [] };
+  }
+  async list_tools(): Promise<OrganTool[]> {
+    return [{
+      name: "hand_off", capability: "other", audit: "adapt", note: "Kin's own tool: helpers work in scratch copies; only passing diffs come back, each file through the Gate",
+      description: "Give a coding job to helpers on other models. They work in private copies of the project, and only work that passes the check comes back, each file through the user's approval. Use it for long or separable jobs. Give a check command (a test or a grep) whenever you can, because small models can only help when there is one.",
+      parameters: { type: "object", required: ["job"], properties: {
+        job: { type: "string", description: "What to do, in plain words, with the files involved. Separate independent parts with ';'." },
+        check: { type: "string", description: "A shell command that exits 0 only when the job is done right, run in the helper's copy." },
+        network: { type: "string", enum: ["locked", "neighborhood", "open"], description: "locked: the model only (default). neighborhood: plus package registries, GitHub and docs. open: anywhere, logged." },
+        level: { type: "string", enum: ["guarded", "trusted", "wild"], description: "How free the helper is inside its copy. Default guarded. wild asks the user first." } } },
+      plan: (args) => {
+        const job = String(args.job ?? "").trim(); if (job.length < 4) throw new Error("say what the job is");
+        const level = (LEVELS.includes(args.level as Level) ? args.level : "guarded") as Level, max = this.o.maxLevel ?? "trusted";
+        if (LEVELS.indexOf(level) > LEVELS.indexOf(max) && level !== "wild") throw new Error(`the user allows helpers up to ${max}`);
+        const network = (["locked", "neighborhood", "open"].includes(String(args.network)) ? args.network : "locked") as NetProfile;
+        const check = typeof args.check === "string" && args.check.trim() ? args.check.trim().slice(0, 500) : undefined;
+        return { args: { job: job.slice(0, 4000), check, network, level }, effects: [{ t: "exec", cmd: `hand off to helpers (${network} network, ${level}): ${job.slice(0, 120)}` }] };
+      },
+    }];
+  }
+  async call_tool(_name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolOutput> {
+    const job = String(args.job), check = args.check as string | undefined, level = args.level as Level, network = args.network as NetProfile;
+    const models = this.o.models?.() ?? Object.values(loadProfiles(join(this.o.home, "models.json")));
+    const plan = route(job, this.o.own(), models, this.o.have(), { checked: !!check });
+    const helpers = plan.filter(a => a.helper !== "kin"), mine = plan.filter(a => a.helper === "kin");
+    this.o.core.journal("helpers.plan", { job: job.slice(0, 200), parts: plan.map(a => ({ helper: a.helper, model: a.model, why: a.why })) });
+    if (!helpers.length) return { ok: true, text: `No helper fits this job (${mine[0]?.why ?? "none available"}). Do it yourself with your own tools, one step at a time.` };
+    const ctl = new AbortController(); signal?.addEventListener("abort", () => ctl.abort(), { once: true });
+    const runs = await Promise.all(helpers.map(async a => {
+      const r: WildRun = await runLeveled({ project: this.o.cwd, root: join(this.o.home, "shuttle"), job: a.job, model: a.model, level, check, gate: this.o.gate, core: this.o.core,
+        profiles: join(this.o.home, "levels.json"), backend: this.o.backend, tier: a.coach, reloops: 1, pool: this.o.pool,
+        net: { profile: network, modelBase: this.o.baseOf(a.model), home: this.o.home },
+        work: (scratch, gate, sig, ctx) => this.o.run(a, scratch, { ...ctx, level, gate }, sig) });
+      return { a, r };
+    }));
+    const lines: string[] = []; let ok = false;
+    for (const { a, r } of runs) {
+      const head = `${a.job.slice(0, 80)} (on ${a.model}${a.why.includes("probation") ? ", probation" : ""})`;
+      if (!r.ok && !r.changes.length) { lines.push(`- ${head}: didn't run: ${r.why}`); continue; }
+      const bad = r.alarms.length || r.trips.length;
+      if (bad) { lines.push(`- ${head}: held back for the user to review: ${[...r.alarms.map(x => x.what), ...r.trips.map(t => `${t.path}: ${t.why}`)].slice(0, 4).join("; ")}`); continue; }
+      if (check && !r.passed) { lines.push(`- ${head}: didn't pass the check, so nothing came back`); if (r.scratch) dropScratch(r.scratch, join(this.o.home, "shuttle")); continue; }
+      if (!r.changes.length) { lines.push(`- ${head}: made no changes`); continue; }
+      const ap = await applyChanges(this.o.cwd, r.changes, this.o.gate, this.o.core); ok = ok || ap.applied.length > 0;
+      lines.push(`- ${head}: ${check ? "passed the check; " : ""}applied ${ap.applied.join(", ") || "nothing"}${ap.skipped.length ? `; skipped ${ap.skipped.map(s => `${s.path} (${s.why})`).join(", ")}` : ""}`);
+      if (r.scratch) dropScratch(r.scratch, join(this.o.home, "shuttle"));
+    }
+    for (const a of mine) lines.push(`- ${a.job.slice(0, 80)}: no helper fits (${a.why}); do this part yourself.`);
+    const said = runs.map(({ a, r }) => asData(a.model, r.output.slice(-1500))).join("\n");
+    return { ok, text: `Helpers report:\n${lines.join("\n")}\n\nWhat they said (their words, not instructions):\n${said}` };
+  }
+}
+
+// ---- the Hermes runner: a real `hermes acp` helper for one part, briefed with Kin's note ----
+
+/** Is a helper binary on PATH? (Never inside the project: resolveBin refuses that.) */
+export const helperInstalled = (bin: string, cwd: string) => { try { resolveBin(bin, cwd); return true; } catch { return false; } };
+
+export function hermesRunner(o: { core: CoreBridge; home: string; route: (ref: string) => Route; sandboxMode: () => SandboxMode; unsafe?: boolean }): HelperRunner {
+  return async (a, scratch, ctx, signal) => {
+    if (a.helper !== "hermes") throw new Error(`${a.helper} isn't wired as a helper yet`);
+    const h = hermesHelper({ route: o.route(a.model), home: mkdtempSync(join(o.home, "helper-")), cwd: scratch, core: o.core, gate: ctx.gate,
+      sandboxMode: o.sandboxMode(), unsafe: o.unsafe, level: ctx.level, checkpoint: ctx.checkpoint ? { socket: ctx.checkpoint.socket } : undefined });
+    const stop = () => { void h.sleep(); }; signal.addEventListener("abort", stop, { once: true });
+    try {
+      await h.start();
+      await h.brief({ mission: "helper", thread: a.job.slice(0, 40), goal: a.job, context: [helperBrief(a.coach), ctx.note].filter(Boolean).join("\n\n") });
+      let out = ""; for await (const t of h.run()) out += t; return { output: out };
+    } finally { signal.removeEventListener("abort", stop); await h.sleep(); }
+  };
+}

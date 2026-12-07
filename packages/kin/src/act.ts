@@ -5,6 +5,7 @@ import type { Brain, ChatMessage, ToolCall, ToolSpec } from "./brain/brain.ts";
 import type { CoreBridge } from "./core.ts";
 import type { Capability } from "./organs/organ.ts";
 import type { CallResult, OrganRegistry } from "./organs/registry.ts";
+import { coaching, STEP_LIMIT, type Tier } from "./route.ts";
 
 export interface ToolStep { id: string; name: string; args: Record<string, unknown>; capability?: Capability }
 export interface ActEvents {
@@ -18,13 +19,20 @@ export interface ActResult { content: string; messages: ChatMessage[]; steps: nu
 const MAX_RESULT = 20_000;
 export const TOOL_GUIDE = "You can act in the user's project with the tools you are given: read and search files, write and edit them, and run commands. Use them when the task needs it, one clear step at a time. Every action goes through the user's Gate, which may ask them first; if a tool says it wasn't allowed, accept that and say what you would have done. Never claim you did something a tool didn't confirm.";
 
+/** Kin's coaching for a model of this size, added to the system message (or as one when there is none). */
+export function withCoaching(m: ChatMessage[], t?: Tier): ChatMessage[] {
+  if (!t) return m; const c = coaching(t), i = m.findIndex(x => x.role === "system");
+  if (i < 0) return [{ role: "system", content: c }, ...m];
+  return m.map((x, j) => j === i ? { ...x, content: `${x.content}\n\n${c}` } : x);
+}
+
 export function toolSpecs(registry: OrganRegistry, caps?: Capability[]): ToolSpec[] {
   return registry.tools().filter(t => !caps || caps.includes(t.capability)).map(t => ({ name: t.name, description: t.description, parameters: t.parameters }));
 }
 
 export async function act(o: { brain: Brain; messages: ChatMessage[]; registry: OrganRegistry; core: CoreBridge; capabilities?: Capability[];
-  signal?: AbortSignal; maxSteps?: number; events?: ActEvents }): Promise<ActResult> {
-  const messages = [...o.messages]; const ev = o.events ?? {}; const max = o.maxSteps ?? 12; let calls = 0, last = "";
+  signal?: AbortSignal; maxSteps?: number; events?: ActEvents; /** how big her model is: Kin coaches a small one step by step */ coach?: Tier }): Promise<ActResult> {
+  const messages = withCoaching([...o.messages], o.coach); const ev = o.events ?? {}; const max = o.maxSteps ?? (o.coach ? STEP_LIMIT[o.coach] : 12); let calls = 0, last = "";
   for (let step = 0; step < max; step++) {
     if (o.signal?.aborted) return { content: last, messages, steps: step, calls, stopped: "aborted" };
     const tools = toolSpecs(o.registry, o.capabilities); // re-read each step: an organ that went down drops its tools

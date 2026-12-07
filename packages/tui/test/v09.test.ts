@@ -76,7 +76,7 @@ test("setup --non-interactive asks nothing, saves the name owner-only, and repor
   expect(r.stdout).toContain("I won't start my tools until there is one");
   // the plain explanation: one assistant, open-source agents' tools underneath, and each one's install state
   expect(r.stdout).toContain("Kin is one assistant"); expect(r.stdout).toContain("Hermes Agent (MIT): provides file editing");
-  expect(r.stdout).toMatch(/opencode\s+not installed\s+OpenCode \(MIT\): installable; Kin doesn't drive it yet/);
+  expect(r.stdout).toMatch(/opencode\s+(not installed|[0-9.]+)\s+OpenCode \(MIT\): (would )?provides? code search/);
   const p = JSON.parse(readFileSync(join(home, "tui.json"), "utf8")); expect(p.name).toBe("Ada"); expect(p.setup.version).toBe(VERSION);
   expect(statSync(join(home, "tui.json")).mode & 0o777).toBe(0o600); expect(statSync(home).mode & 0o777).toBe(0o700);
   // re-runnable: it greets you back

@@ -2,6 +2,7 @@
 // is no per-organ command: the model asks for a tool by name, the registry routes it by capability (edit and search go
 // to the Hermes organ for now), and the one Gate asks on the approval card like everything else.
 import { relative } from "node:path";
+import { LspOrgan, lspFor, OpenCodeOrgan, McpOrgan, loadMcpServers, HelpersOrgan, hermesRunner, helperInstalled, detect as detectSandbox, type Pool, type ModelProfile, type Route } from "../../kin/src/index.ts";
 import { OrganRegistry, HermesOrgan, findHermesPython, webFromHome, plainWhy, abilities, loadWebChoice, webKeyId, builtOn, abilitySkills, stepVia, type AbilityRow, type CoreBridge, type Gate, type ModelLoop, type Msg, type CallResult, type Keyring, type SandboxMode } from "../../kin/src/index.ts";
 import type { App, AbilityDot } from "./app.ts";
 
@@ -23,6 +24,10 @@ export function toolLabel(name: string, args: Record<string, unknown>, cwd = pro
     case "search_files": return { label: "search", detail: String(args.pattern ?? args.query ?? "") };
     case "terminal": return { label: "run", detail: String(args.command ?? "").slice(0, 120) };
     case "web_search": return { label: "web", detail: String(args.query ?? "") };
+    case "hand_off": return { label: "hand off", detail: String(args.job ?? "").slice(0, 120) };
+    case "grep": return { label: "search", detail: String(args.pattern ?? "") };
+    case "find_files": return { label: "find", detail: String(args.query ?? "") };
+    case "find_symbol": return { label: "symbol", detail: String(args.query ?? "") };
     case "web_extract": return { label: "page", detail: Array.isArray(args.urls) ? args.urls.join(" ") : "" };
     default: return { label: name.replace(/_/g, " "), detail: "" };
   }
@@ -56,7 +61,9 @@ export class Body {
   /** Web search was chosen for this start (its row is idle, not down, when it simply isn't turned on). */
   webOn = false; private starting?: Promise<void>;
   /** quietTrust: check folder trust without asking (doctor); the app asks, through the Gate, before her tools start. */
-  private o: { core: CoreBridge; gate: Gate; cwd: string; home: string; keyring?: Keyring; sandbox: () => SandboxMode; unsafe: boolean; env?: NodeJS.ProcessEnv; quietTrust?: boolean };
+  private o: { core: CoreBridge; gate: Gate; cwd: string; home: string; keyring?: Keyring; sandbox: () => SandboxMode; unsafe: boolean; env?: NodeJS.ProcessEnv; quietTrust?: boolean;
+    /** Helpers for hand_off: the shared pool, Kin's own model as a profile, and how a model ref is routed. */
+    helpers?: { pool?: Pool; own: () => ModelProfile; route: (ref: string) => Route } };
   get cwd() { return this.o.cwd; }
   constructor(o: Body["o"]) { this.o = o; }
   get ready() { return !!this.registry?.tools().length; }
@@ -64,13 +71,27 @@ export class Body {
     if (this.registry || this.starting) return this.starting;
     return (this.starting = (async () => {
       const { core, gate, cwd } = this.o; let python: string;
-      const env = this.o.env ?? process.env; try { python = findHermesPython(cwd, env); } catch (e: any) { this.why = String(e?.message ?? e); return; }
+      const env = this.o.env ?? process.env; let noHermes: string | undefined;
+      try { python = findHermesPython(cwd, env); } catch (e: any) { noHermes = String(e?.message ?? e); python = ""; }
       const reg = new OrganRegistry({ core, gate, cwd });
-      const web = webFromHome(this.o.home, this.o.keyring, core, env); this.webOn = !!web;
-      reg.add(new HermesOrgan({ cwd, core, python, sandbox: { mode: this.o.sandbox(), unsafe: this.o.unsafe }, web, hermesSrc: env.ELAKYN_HERMES_SRC }),
-        { edit: 10, search: 10, shell: 10, web: 10 });
+      if (python) { const web = webFromHome(this.o.home, this.o.keyring, core, env); this.webOn = !!web;
+        reg.add(new HermesOrgan({ cwd, core, python, sandbox: { mode: this.o.sandbox(), unsafe: this.o.unsafe }, web, hermesSrc: env.ELAKYN_HERMES_SRC }),
+          { edit: 10, search: 10, shell: 10, web: 10 }); }
+      // OpenCode: its read-only code search (ripgrep, files), fenced with no network; ELAKYN_OPENCODE_ORGAN=off skips it
+      if (env.ELAKYN_OPENCODE_ORGAN !== "off" && helperInstalled(env.ELAKYN_OPENCODE ?? "opencode", cwd))
+        reg.add(new OpenCodeOrgan({ cwd, core, sandbox: { mode: this.o.sandbox(), unsafe: this.o.unsafe } }), { search: 5 });
+      // symbols: the language server this project needs (its own TypeScript 7, or one on your PATH), fenced with no network
+      if (env.ELAKYN_LSP !== "off") for (const l of lspFor(cwd, env).slice(0, 2)) reg.add(new LspOrgan({ cwd, core, ...l, sandbox: { mode: this.o.sandbox(), unsafe: this.o.unsafe } }), { search: 6 });
+      // MCP servers you added in ~/.elakyn/mcp.json, each fenced, each call through the Gate
+      { const m = loadMcpServers(this.o.home); if (m.error) core.journal("organ.mcp-config", { error: m.error });
+        for (const [name, c] of Object.entries(m.servers)) reg.add(new McpOrgan(name, c, { cwd, core, home: this.o.home, sandbox: { mode: this.o.sandbox(), unsafe: this.o.unsafe } }), { other: 1 }); }
+      // helpers: Kin's hand_off tool, when a helper is installed and she has a way to route models
+      const h = this.o.helpers; if (h && env.ELAKYN_HELPERS !== "off" && helperInstalled(env.ELAKYN_HERMES ?? "hermes", cwd))
+        reg.add(new HelpersOrgan({ cwd, home: this.o.home, core, gate, pool: h.pool, own: h.own, have: () => ({ hermes: true }), baseOf: ref => h.route(ref).base,
+          backend: detectSandbox().backend, run: hermesRunner({ core, home: this.o.home, route: h.route, sandboxMode: this.o.sandbox, unsafe: this.o.unsafe }) }), { other: 10 });
+      if (!reg.weaker().length) { this.why = noHermes; return; } // nothing to start (no organ added): no trust question either
       await reg.start({ quiet: this.o.quietTrust }); // the Gate's folder-trust question comes first; a no starts nothing
-      if (reg.tools().length) this.registry = reg; else { this.why = reg.weaker()[0]?.why ?? "my tools didn't start"; await reg.stop(); }
+      if (reg.tools().length) this.registry = reg; else { this.why = noHermes ?? reg.weaker()[0]?.why ?? "my tools didn't start"; await reg.stop(); }
     })().finally(() => { this.starting = undefined; }));
   }
   /** Drop the organs (a sandbox or web change); they start again on next use. */
