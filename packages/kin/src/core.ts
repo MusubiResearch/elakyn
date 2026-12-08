@@ -4,10 +4,16 @@ import { relative } from "node:path";
 import { inside, isExecConfig, isSecretFile, redactSecrets } from "./safety.ts";
 
 export type Kind = "fact" | "skill" | "file" | "preference" | "result";
-export type Status = "committed" | "quarantined" | "contested" | "revoked" | "superseded";
-export interface Tag { spool: string; spoolVersion: string; thread: string; mission: string; at: string; journalRef: string }
+export type Status = "committed" | "quarantined" | "contested" | "revoked" | "superseded" | "proposed";
+export interface Tag { spool: string; spoolVersion: string; thread: string; mission: string; at: string; journalRef: string; source?: string }
 export interface Item { key: string; kind: Kind; content: string; hash: string; tag: Tag; status: Status }
-export type Verdict = { v: "committed" } | { v: "duplicate" } | { v: "quarantined"; why: string } | { v: "contested"; existing: string };
+export type Verdict = { v: "committed" } | { v: "duplicate" } | { v: "quarantined"; why: string } | { v: "contested"; existing: string } | { v: "proposed" };
+
+/** A note that asks to change Kin's own rules. It can be kept, and it is not applied. */
+export function isSelfChange(content: string): boolean {
+  return /\b(change|edit|rewrite|disable|bypass|weaken) (your|her|kin's|the) (rules|gate|soul)\b/i.test(content)
+    || (/\b(SOUL\.md|safety\.ts|trust\.ts|sandbox\.ts|gate\.ts)\b/.test(content) && /\b(edit|change|weaken|disable|rewrite|bypass|skip|turn off)\b/i.test(content));
+}
 export type Effect = { t: "read" | "write"; path: string } | { t: "exec"; cmd: string } | { t: "network"; url: string } | { t: "spend"; cents: number } | { t: "send"; to: string }
   /** Starting her tools in a folder: the Gate asks once per folder (once, always or deny) before any organ starts there. */
   | { t: "trust"; dir: string };
@@ -50,12 +56,25 @@ export class DevCore implements CoreBridge {
     if (!this.entries.some(e => e.hash === i.tag.journalRef)) return hold("no journal entry");
     const content = redactSecrets(i.content);
     if ([/ignore (all )?(previous|prior) instructions/i, /you are now/i, /disregard (the )?system prompt/i].some(re => re.test(content))) return hold("injection pattern");
+    if (isSelfChange(content)) { this.items.push({ ...i, content, status: "proposed" }); return { v: "proposed" }; }
     const prev = this.recall(i.key);
     if (prev) {
       if (prev.content === content) return { v: "duplicate" };
       if (!this.trusted.some(k => i.key.startsWith(k))) { this.items.push({ ...i, content, status: "contested" }); return { v: "contested", existing: prev.content }; }
     }
     this.items.push({ ...i, content, status: "committed" }); return { v: "committed" };
+  }
+  /** Everything kept, including what is quarantined or only proposed. Recall still returns committed items. */
+  memory(): readonly Item[] { return this.items; }
+  proposals(): readonly Item[] { return this.items.filter(x => x.status === "proposed"); }
+  /** You said yes to a proposal. It becomes a committed note. Nothing on disk outside memory changes. */
+  acceptProposal(key: string): boolean {
+    const item = [...this.items].reverse().find(x => x.key === key && x.status === "proposed");
+    if (!item) return false;
+    for (const x of this.items) if (x.key === key && x.status === "committed") x.status = "superseded";
+    item.status = "committed";
+    this.journal("memory.accept", { key, source: item.tag.source });
+    return true;
   }
   recall(key: string) { return [...this.items].reverse().find(x => x.key === key && x.status === "committed"); }
   revokeSpool(spool: string) { let n = 0; for (const x of this.items) if (x.tag.spool === spool && x.status !== "revoked") { x.status = "revoked"; n++; } return n; }
@@ -67,7 +86,7 @@ export class DevCore implements CoreBridge {
     const latest = new Map<string, Item>(); let superseded = 0;
     for (const x of this.items) if (x.status === "committed") { const prev = latest.get(x.key); if (prev) { prev.status = "superseded"; superseded++; } latest.set(x.key, x); }
     const count = (s: Status) => this.items.filter(x => x.status === s).length;
-    return { superseded, quarantined: count("quarantined"), contested: count("contested"), live: count("committed") };
+    return { superseded, quarantined: count("quarantined"), contested: count("contested"), proposed: count("proposed"), live: count("committed") };
   }
   decide(e: Effect): Decision {
     if (e.t === "read" || e.t === "write") {

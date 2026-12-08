@@ -27,5 +27,6 @@ export class DiskCore extends DevCore {
   override revokeSpool(spool: string) { const n = super.revokeSpool(spool); this.save(); return n; }
   override trustKind(p: string) { super.trustKind(p); atomicWrite(join(this.dir, "trust.json"), this.trusted); }
   override tidy() { const r = super.tidy(); this.save(); return r; }
+  override acceptProposal(key: string) { const ok = super.acceptProposal(key); if (ok) this.save(); return ok; }
   private save() { atomicWrite(join(this.dir, "memory.json"), this.items); }
 }

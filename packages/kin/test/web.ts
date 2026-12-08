@@ -60,4 +60,5 @@ saveWebChoice(home, { provider: "searxng", base: "http://127.0.0.1:8888" }); ass
 assert.equal(loadWebChoice(home, { ELAKYN_WEB: "off" }), undefined); assert.deepEqual(loadWebChoice(home, { ELAKYN_WEB: "tavily" }), { provider: "tavily", base: undefined });
 assert.equal(webFromHome(home, ring, core, {})!.provider.id, "searxng");
 assert.ok(!JSON.stringify(core.read()).includes(KEY), "the journal never sees the key"); assert.ok(core.read().some(e => e.kind === "web.refused") && core.read().some(e => e.kind === "web.relay"));
+assert.ok(core.memory().some(i => i.tag.source === "web" && i.status === "committed"), "a web answer is kept as data, tagged web");
 srv.close(); console.log("web: all passed");

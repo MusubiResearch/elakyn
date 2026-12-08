@@ -4,11 +4,18 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub enum Kind { Fact, Skill, File, Preference, Result }
 
+fn default_source() -> String { "kin".into() }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Tag { pub spool: String, pub spool_version: String, pub thread: String, pub mission: String, pub at: String, pub journal_ref: String }
+pub struct Tag {
+    pub spool: String, pub spool_version: String, pub thread: String, pub mission: String, pub at: String, pub journal_ref: String,
+    /// Who wrote the note: kin, organ, helper, web, or pool. Missing on older notes means kin.
+    #[serde(default = "default_source")]
+    pub source: String,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub enum Status { Committed, Quarantined, Contested, Revoked }
+pub enum Status { Committed, Quarantined, Contested, Revoked, Proposed }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Item { pub key: String, pub kind: Kind, pub content: String, pub hash: String, pub tag: Tag, pub status: Status }
