@@ -42,7 +42,7 @@ for t in $TARGETS; do
     ran=" · ran --version, help, doctor"
   else ran=" · not run here (cross-compiled)"; fi
   tar --version 2>/dev/null | grep -q GNU && own=(--owner=0 --group=0 --numeric-owner) || own=()
-  tar "${own[@]}" -cf - -C "$stage" elakyn THIRD_PARTY | gzip -9n > "dist/elakyn-$t.tar.gz"
+  tar ${own[@]+"${own[@]}"} -cf - -C "$stage" elakyn THIRD_PARTY | gzip -9n > "dist/elakyn-$t.tar.gz"
   say "$t: $(du -h "$stage/elakyn" | cut -f1) binary, $(du -h "dist/elakyn-$t.tar.gz" | cut -f1) packed, $(( $(date +%s) - start ))s$ran"
 done
 

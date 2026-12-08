@@ -4,6 +4,7 @@
 
 ## 0.11.1 (2026-12-08)
 - **Releases go through one checked path.** `bun scripts/release.ts release --bump minor` sets the version everywhere, tests, and pushes a claim tag; `release.yml` then checks the claim, runs full CI on that commit, builds every target on a machine that runs it, installs it with `install.sh` on Linux and macOS, and only then publishes the release `/update` reads. Nothing publishes if a step fails. See `docs/releasing.md`.
+- `scripts/build-release.sh` runs on macOS's bash 3.2 (it stopped at packing on a Mac).
 
 ## 0.11.0 (2026-12-06)
 - **MCP servers' network goes through the checkpoint.** In `~/.elakyn/mcp.json`, `"network"` can be `"locked"` (only the hosts in `"allow"`), `"neighborhood"`, `"open"`, or `true` (open). The server's fence has no network either way; a bridge inside it carries its proxy traffic to Kin's checkpoint, which blocks red hosts and logs every request to the Watcher. A tool result says when the checkpoint stopped something during that call.
