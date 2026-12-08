@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.12.0 (2026-12-08)
+
 - **One memory.** Kin, her organs and her helpers keep notes in the same store, and each note says where it came from. Notes already on disk, and lessons already in the pool, are brought into that store the first time she wakes. A Kin note is tagged kin. A pool lesson is tagged pool. An order in an old lesson is still held back. A helper's report, a short web answer and a lesson from the pool are kept there. Text that tries to give her orders is held back. A change to her own rules is kept as a proposal until you accept it, and accepting it only keeps the note.
 - A helper's failed check is remembered even when the check prints nothing.
 - A long request, or one with separate parts, is routed to a helper from chat. It uses the same route and the Shuttle as handing work off: a private copy, the network locked, each file through the Gate, and a file two parts both changed held back. A short message stays with Kin. The hand-off still asks.
