@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A helper's failed check is remembered even when the check prints nothing.
+- A long request, or one with separate parts, is routed to a helper from chat. It uses the same route and the Shuttle as handing work off: a private copy, the network locked, each file through the Gate, and a file two parts both changed held back. A short message stays with Kin. The hand-off still asks.
+- The roadmap and the architecture page describe One Body: organs, the Gate, the fence and the Shuttle.
+
 ## 0.11.1 (2026-12-08)
 - **Releases go through one checked path.** `bun scripts/release.ts release --bump minor` sets the version everywhere, tests, and pushes a claim tag; `release.yml` then checks the claim, runs full CI on that commit, builds every target on a machine that runs it, installs it with `install.sh` on Linux and macOS, and only then publishes the release `/update` reads. Nothing publishes if a step fails. See `docs/releasing.md`.
 - `scripts/build-release.sh` runs on macOS's bash 3.2 (it stopped at packing on a Mac).
