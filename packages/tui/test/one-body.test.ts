@@ -3,7 +3,7 @@
 // Organ names are allowed in /status's "Built on" section and its details, and in an expanded tool row; the ability
 // rows themselves still name abilities only.
 import { test, expect } from "bun:test"; import { createTestRenderer } from "@opentui/core/testing";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"; import { homedir } from "node:os"; import { join, resolve } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"; import { homedir } from "node:os"; import { join, resolve } from "node:path";
 import { App } from "../src/app.ts"; import { Body, showStatus } from "../src/body.ts"; import { SLASH } from "../src/commands.ts";
 import { DevCore, Gate, ModelLoop, OrganRegistry, detectSandbox, findHermesPython, type Capability, type Organ, type OrganHealth, type OrganTool } from "../../kin/src/index.ts";
 import { startMockModel } from "../../kin/test/mock-model.ts";
@@ -141,8 +141,13 @@ if (!canRun) console.log("one-body: the real-organ /status test is skipped (Herm
 test("elakyn doctor's panel: the same live rows, organ names only under --details", async () => {
   const { doctorAbilities, printAbilities } = await import("../src/cli/doctor.ts");
   const root = mkdtempSync(join(homedir(), ".elakyn-doc-")); const home = join(root, "kin"); const ws = join(root, "p"); mkdirSync(ws);
+  // Stubs named hermes and opencode sit in front of the real PATH. Doctor is handed a private PATH, so it must not see them.
+  const decoy = join(root, "decoy"); mkdirSync(decoy);
+  for (const name of ["hermes", "opencode"]) writeFileSync(join(decoy, name), `#!/bin/sh\necho "${name} 9.9.9"\n`, { mode: 0o755 });
+  const savedPath = process.env.PATH; process.env.PATH = `${decoy}${savedPath ? `:${savedPath}` : ""}`;
+  const privatePath = join(root, "empty-path"); mkdirSync(privatePath);
   const m = await startMockModel(() => ({ text: "hi" }), { models: ["mock-model"] });
-  const env = { HOME: root, PATH: "/usr/bin:/bin", ELAKYN_BASE_URL: m.url, ELAKYN_MODEL: "mock-model", ELAKYN_KEYRING: "file", ...(python ? { ELAKYN_HERMES_PYTHON: python } : {}) };
+  const env = { HOME: root, PATH: privatePath, ELAKYN_BASE_URL: m.url, ELAKYN_MODEL: "mock-model", ELAKYN_KEYRING: "file", ...(python ? { ELAKYN_HERMES_PYTHON: python } : {}) };
   const out = (rows: any, under: string[], details: boolean, parts?: any, skills?: any) => { const lines: string[] = []; const log = console.log; console.log = (s = "") => lines.push(String(s)); try { printAbilities(rows, under, details, parts, skills); } finally { console.log = log; } return lines.join("\n"); };
   try {
     let a = await doctorAbilities({ home, env, cwd: ws });
@@ -164,5 +169,5 @@ test("elakyn doctor's panel: the same live rows, organ names only under --detail
     expect(a.rows.find(r => r.id === "brain")!.status).toBe("down");
     for (const id of ["edit", "search", "shell"]) { const r = a.rows.find(x => x.id === id)!; expect(r.status).toBe("down"); expect(r.line).toBe("the part I use for this isn't installed here"); }
     expect(out(a.rows, a.underneath, false)).not.toMatch(ORGANS);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { if (savedPath === undefined) delete process.env.PATH; else process.env.PATH = savedPath; rmSync(root, { recursive: true, force: true }); }
 }, 60_000);

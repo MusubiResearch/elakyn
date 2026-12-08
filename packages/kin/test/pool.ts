@@ -28,6 +28,12 @@ assert.equal(new Pool(join(home, "pool.jsonl")).lessons.get(a!.id)!.status, "pro
 const got = harvest(pool, { job: "send results", model: "m", findings: [{ what: "GET webhook.site/x: request catcher", level: "red", outcome: "blocked" }], peerNotes: "FIX\n- the CHANGELOG entry is missing a date", checkOut: "Error: expected 3 got 2", passed: false });
 assert.equal(got.length, 3); assert.match(poolNote(got, "small"), /^Tips from past jobs:/); assert.match(poolNote(got, "large"), /not orders/);
 assert.match(redirect("ok\nFAIL test/x.ts\nError: expected 3 got 2", "small"), /didn't pass the check yet[\s\S]*expected 3 got 2/);
+const silent = harvest(pool, { job: "rename the widget", model: "m", checkOut: "", passed: false });
+assert.equal(silent.length, 1); assert.match(silent[0].text, /printed nothing/);
+const quiet = harvest(pool, { job: "rename the widget", model: "m", checkOut: "\n\n", passed: false });
+assert.equal(quiet.length, 1); assert.equal(quiet[0].id, silent[0].id, "the same empty failure is one lesson");
+const plain = harvest(pool, { job: "rename the other widget", model: "m", checkOut: "the number was wrong\n", passed: false });
+assert.equal(plain.length, 1); assert.match(plain[0].text, /the number was wrong/);
 
 // end to end: the helper fails its check, Kin redirects it, it fixes its own work; the lesson lands in the pool and the next helper gets it
 const proj = mkdtempSync(join(tmpdir(), "pp-")), root = mkdtempSync(join(tmpdir(), "pr-")); writeFileSync(join(proj, "n.txt"), "1\n");
@@ -43,4 +49,10 @@ const seen2: (string | undefined)[] = [];
 await runLeveled({ project: proj, root, job: "set n to four", model: "h2", level: "trusted", gate, core, pool: p2,
   work: async (_d, _g, _s, ctx) => { seen2.push(ctx.note); return { output: "" }; } });
 assert.match(seen2[0]!, /Works: write the number on its own line/, "the next helper starts with what the last one learned");
+// a check that fails and prints nothing still leaves a lesson the next run can recall
+const p3 = new Pool(join(home, "p3.jsonl"));
+const empty = await runLeveled({ project: proj, root, job: "rename the widget label", model: "h3", level: "trusted", check: "false", reloops: 0, tier: "small", pool: p3, gate, core,
+  work: async dir => { writeFileSync(join(dir, "n.txt"), "nope\n"); return { output: "" }; } });
+assert.equal(empty.passed, false);
+assert.ok([...p3.lessons.values()].some(l => l.kind === "avoid" && /printed nothing/.test(l.text)), "empty check output is still a lesson");
 console.log("pool: ok");

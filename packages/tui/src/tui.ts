@@ -145,7 +145,7 @@ async function converse(thread: string, said: string, mentions: string[] = []): 
   try {
     if (!body.registry && !body.why) { app.busy("getting my tools ready", thread); await body.start(); showAbilities(); }
     if (body.why && !toldWeaker) { toldWeaker = true; app.say("note", `I'll answer without tools: ${body.plain} /status shows what's working.`, thread); }
-    if (body.ready) reply = await kinTurn({ app, thread, loop, registry: body.registry!, history, signal: stop.signal });
+    if (body.ready) reply = await kinTurn({ app, thread, loop, registry: body.registry!, history, signal: stop.signal, said, routeJob: text => body.routeJob(text, stop.signal) });
     else { const out = app.say("kin", "", thread); try { reply = await loop.stream(history, t => { app.busy("writing", thread); out.append(t); }, stop.signal); } finally { out.done(); } }
     history.push({ role: "assistant", content: reply }); record(thread, { role: "assistant", content: reply }); last = { prompt: said, output: reply };
   } catch (e: any) { if (!stop.signal.aborted) app.say("kin", `I couldn't reach the model (${e.message ?? e}). Set **ELAKYN_BASE_URL** and try again.`, thread).done(); }

@@ -5,19 +5,19 @@ import { AGENTS, agent, findAgents } from "./agents.ts";
 import { c, mark, say, ttyIO, type IO } from "./term.ts";
 
 // env passed explicitly: Bun doesn't hand a child a PATH changed at runtime unless it's given
-const onPath = (bin: string) => spawnSync("sh", ["-c", 'command -v "$1"', "sh", bin], { stdio: "ignore", env: process.env }).status === 0;
+const onPath = (bin: string, env: NodeJS.ProcessEnv = process.env) => spawnSync("sh", ["-c", 'command -v "$1"', "sh", bin], { stdio: "ignore", env }).status === 0;
 
 export function spoolList(): number {
   for (const f of findAgents()) console.log(`  ${f.path ? mark.ok() : mark.none()} ${f.id.padEnd(9)} ${f.path ? `${f.version ?? ""}  ${c.dim(f.path)}` : c.dim(f.note ?? "not installed · elakyn spool add " + f.id)}`);
   return 0;
 }
 
-export async function spoolAdd(id: string | undefined, io: IO = ttyIO(), run = (cmd: string) => spawnSync("bash", ["-c", cmd], { stdio: "inherit" }).status ?? 1): Promise<number> {
+export async function spoolAdd(id: string | undefined, io: IO = ttyIO(), run = (cmd: string) => spawnSync("bash", ["-c", cmd], { stdio: "inherit" }).status ?? 1, env: NodeJS.ProcessEnv = process.env): Promise<number> {
   const a = id ? agent(id) : undefined;
   if (!a) { console.log(`Which one? ${AGENTS.map(x => x.id).join(", ")}\n  elakyn spool add <agent>`); return id ? 1 : 0; }
-  const have = findAgents().find(f => f.id === a.id);
+  const have = findAgents(process.cwd(), env).find(f => f.id === a.id);
   if (have?.path) { say(`${a.name} is already here: ${have.version ?? "installed"} at ${have.path}.${a.drives ? ` I use its tools for ${a.drives}.` : " I don't drive it yet; /status in the app shows where it stands."}`); return 0; }
-  if (a.needs && !onPath(a.needs)) { say(`${a.name} installs with ${a.needs}, which isn't on your PATH. Install Node.js 22 or newer, then run this again.`); return 1; }
+  if (a.needs && !onPath(a.needs, env)) { say(`${a.name} installs with ${a.needs}, which isn't on your PATH. Install Node.js 22 or newer, then run this again.`); return 1; }
   say(`${a.name} has its own installer. This is the command its makers publish:`);
   console.log(`\n      ${c.bold(a.install)}\n`);
   console.log(`  It's their script, not mine, and it installs ${a.name} only. Read it first if you like: ${a.from}`);
@@ -26,7 +26,7 @@ export async function spoolAdd(id: string | undefined, io: IO = ttyIO(), run = (
   if (!yes) { say("Left it alone. Nothing was installed."); return 0; }
   const code = run(a.install);
   if (code !== 0) { say(`The ${a.name} installer stopped (exit ${code}). Nothing of mine changed.`); return code; }
-  const now = findAgents().find(f => f.id === a.id);
+  const now = findAgents(process.cwd(), env).find(f => f.id === a.id);
   say(now?.path ? `${a.name} ${now.version ?? ""} is ready.${a.drives ? ` I use its tools for ${a.drives}.` : " I don't drive it yet; it joins as a part of me in a later release, and /status in the app shows where it stands."}`
     : `${a.name} installed. Open a new terminal so it's on your PATH, then run elakyn doctor.`);
   return 0;
