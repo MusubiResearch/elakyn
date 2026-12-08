@@ -3,6 +3,8 @@
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os"; import { join } from "node:path";
 import { DevCore, type Entry, type Item, type Verdict } from "./core.ts";
+import { remember } from "./memory.ts";
+import { Pool } from "./pool.ts";
 
 export const defaultHome = () => process.env.ELAKYN_HOME ?? join(homedir(), ".elakyn");
 // Owner-only: transcripts, memory and the journal are private to your account (0700 folder, 0600 files).
@@ -19,6 +21,22 @@ export class DiskCore extends DevCore {
     if (!this.verifyJournal()) throw new Error(`Elakyn journal at ${jf} was altered. Refusing to wake until it is restored.`);
     this.items = readJson<Item[]>(join(dir, "memory.json"), []);
     this.trusted = readJson<string[]>(join(dir, "trust.json"), []);
+    this.bringForward();
+  }
+  /** Notes from before one memory have no source, and pool lessons lived in their own file. Bring both into this store once. */
+  private bringForward() {
+    let stamped = false;
+    for (const i of this.items) if (i.tag && !i.tag.source) { i.tag.source = "kin"; stamped = true; }
+    if (stamped) this.save();
+    const file = join(this.dir, "pool.jsonl");
+    if (!existsSync(file)) return;
+    const seen = new Set(this.items.map(i => i.key));
+    for (const l of new Pool(file).active()) {
+      const key = `pool:${l.id}`;
+      if (seen.has(key) || !l.text?.trim()) continue;
+      remember(this, { source: "pool", key, kind: "result", content: l.text, mission: l.job ?? "" });
+      seen.add(key);
+    }
   }
   override journal(kind: string, body: unknown): Entry {
     const e = super.journal(kind, body); appendFileSync(join(this.dir, "journal.jsonl"), JSON.stringify(e) + "\n", { mode: 0o600 }); return e;

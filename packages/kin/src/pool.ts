@@ -31,6 +31,8 @@ export class Pool {
     if (existsSync(file)) for (const l of readFileSync(file, "utf8").split("\n")) { if (!l.trim()) continue; try { const x = JSON.parse(l) as Lesson; this.lessons.set(x.id, x); } catch {} }
   }
   private put(l: Lesson) { this.lessons.set(l.id, l); appendFileSync(this.file, JSON.stringify(l) + "\n", { mode: 0o600 }); return l; }
+  /** Lessons still in play. Retired ones stay in the file and are not brought back. */
+  active(): Lesson[] { return [...this.lessons.values()].filter(l => l.status !== "retired"); }
 
   /** Adds a lesson, or bumps the one already there. Refuses anything aimed at an AI. */
   add(kind: LessonKind, text: string, o: { from: string; job: string; tags?: string[] }): Lesson | undefined {
