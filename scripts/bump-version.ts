@@ -15,4 +15,4 @@ edit("packages/kin/src/spools/acp.ts", s => s.replace(`version: "${old}"`, `vers
 edit("README.md", s => s.replace(new RegExp(`Release-v${esc}`, "g"), `Release-v${v}`).replace(new RegExp(`Status: v${esc}`), `Status: v${v}`));
 const d = new Date(), today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; // your local date
 edit("CHANGELOG.md", s => s.includes(`## ${v} `) ? s : s.replace(/^## Unreleased\n/m, `## Unreleased\n\n## ${v} (${today})\n`));
-console.log(`version ${old} -> ${v}. Check the diff, commit, then tag v${v}.`);
+console.log(`version ${old} -> ${v}. To release it, use scripts/release.ts (see docs/releasing.md); don't tag v${v} by hand.`);

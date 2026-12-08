@@ -1,4 +1,4 @@
-{ "name": "@elakyn/tui", "version": "0.11.0", "license": "Apache-2.0", "type": "module",
+{ "name": "@elakyn/tui", "version": "0.11.1", "license": "Apache-2.0", "type": "module",
   "description": "Kin's terminal interface, built on OpenTUI (MIT).",
   "bin": { "elakyn": "src/main.ts" },
   "scripts": { "start": "bun src/main.ts", "test": "bun test" },

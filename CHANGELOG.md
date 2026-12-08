@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.11.1 (2026-12-08)
 - **Releases go through one checked path.** `bun scripts/release.ts release --bump minor` sets the version everywhere, tests, and pushes a claim tag; `release.yml` then checks the claim, runs full CI on that commit, builds every target on a machine that runs it, installs it with `install.sh` on Linux and macOS, and only then publishes the release `/update` reads. Nothing publishes if a step fails. See `docs/releasing.md`.
 
 ## 0.11.0 (2026-12-06)
