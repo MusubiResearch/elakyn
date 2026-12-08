@@ -39,7 +39,7 @@ flowchart LR
 | Pool | `pool.ts` | Lessons from a run, recalled at the start of the next one |
 | Gate | `gate.ts`, `safety.ts` | Allow, ask or deny for a command, an edit, a read or a network use |
 | Fence | `sandbox.ts`, `fence.ts` | bubblewrap on Linux, Seatbelt on macOS. No fence, no start, unless you say so |
-| Memory | `core.ts`, `disk.ts` | What Kin keeps, tagged by where it came from. Taking it in treats helper and web text as data |
+| Memory | `core.ts`, `disk.ts`, `memory.ts` | One store for Kin, her organs and her helpers. Each note is tagged kin, organ, helper, web or pool. Helper and web text are data. A change to her own rules is a proposal until you accept it |
 | Threads | `sessions.ts` | Parallel talks with one Kin. A fork copies the talk, not the memory |
 | Accounts | `auth/` | Keys in the keychain, bound to the host they were saved for |
 | Rust skeleton | `crates/elakyn-core` | Journal and memory intake. Not the live path yet |
