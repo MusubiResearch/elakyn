@@ -1,5 +1,5 @@
 // Set Elakyn's version everywhere it's written, in one step, so a tag never disagrees with the code (a tag ahead of the
-// binary's VERSION would make /update tell people to update forever). Run before tagging:
+// binary's VERSION would make /update tell people to update forever). scripts/release.ts runs this for you; by hand:
 //   bun scripts/bump-version.ts 0.11.0     (or node --experimental-strip-types)
 // It updates the three package.json files, the binary's VERSION, the ACP clientInfo, the README badge and status line,
 // and turns "## Unreleased" in the CHANGELOG into "## <version> (<today>)" under a fresh empty Unreleased.

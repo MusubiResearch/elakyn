@@ -1,0 +1,115 @@
+name: release
+# Publishes a GitHub Release (what /update and install.sh read) only after every check passes on the exact commit.
+# Never started by a tag push: scripts/release.ts pushes an annotated claim tag rc.N-vX.Y.Z and dispatches this.
+#   gh workflow run release.yml --ref main -f tag=rc.1-v0.12.0      (release.ts does this for you)
+run-name: Release ${{ inputs.tag }}
+on:
+  workflow_dispatch:
+    inputs:
+      tag: { description: "claim tag, rc.N-vX.Y.Z (from scripts/release.ts)", required: true, type: string }
+permissions:
+  contents: read
+concurrency: { group: release, cancel-in-progress: false }
+jobs:
+  admit:
+    # the claim is annotated, on main, and the code it points at says this version everywhere; v<version> isn't taken
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      commit: ${{ steps.check.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, fetch-tags: true, persist-credentials: false }
+      - id: check
+        env: { TAG: "${{ inputs.tag }}" }
+        run: |
+          git fetch --force --tags origin "+refs/heads/main:refs/remotes/origin/main"
+          scripts/release-check.sh "$TAG" >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+      - name: release notes exist
+        run: scripts/release-notes.sh "${{ steps.check.outputs.version }}" > /dev/null
+
+  ci:
+    # the full test suite, on the claimed commit rather than main's tip
+    needs: admit
+    uses: ./.github/workflows/ci.yml
+    with: { ref: "${{ needs.admit.outputs.commit }}" }
+
+  build:
+    # every target built on a runner that can run it, so each binary is smoke-tested natively before it's packed
+    needs: admit
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, targets: "linux-x64 linux-x64-baseline linux-x64-musl linux-x64-musl-baseline", musl: "linux-x64-musl linux-x64-musl-baseline" }
+          - { runner: ubuntu-24.04-arm, targets: "linux-arm64 linux-arm64-musl", musl: "linux-arm64-musl" }
+          - { runner: macos-15, targets: "darwin-arm64", musl: "" }
+          - { runner: macos-15-intel, targets: "darwin-x64 darwin-x64-baseline", musl: "" }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ needs.admit.outputs.commit }}", persist-credentials: false }
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: build and smoke-test (--version, help, doctor)
+        run: scripts/build-release.sh ${{ matrix.targets }}
+      - name: smoke-test the musl builds in Alpine
+        if: matrix.musl != ''
+        env: { WANT: "elakyn ${{ needs.admit.outputs.version }}", MUSL: "${{ matrix.musl }}" }
+        run: |
+          for t in $MUSL; do
+            got="$(docker run --rm -v "$PWD/dist/stage/$t:/e:ro" alpine:3.22 sh -c 'apk add -q libstdc++ libgcc >/dev/null && /e/elakyn --version')"
+            echo "$t: $got"; [ "$got" = "$WANT" ] || { echo "$t said: $got"; exit 1; }
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "elakyn-${{ matrix.runner }}", path: "dist/elakyn-*.tar.gz", if-no-files-found: error, retention-days: 7 }
+
+  install:
+    # the real installer against the real tarballs, laid out like GitHub's latest release, on each OS and CPU
+    needs: [admit, build]
+    strategy:
+      fail-fast: true
+      matrix: { runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel] }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ needs.admit.outputs.commit }}", persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: "elakyn-*", path: rel/latest/download, merge-multiple: true }
+      - name: install.sh, then run what it installed
+        env: { WANT: "elakyn ${{ needs.admit.outputs.version }}" }
+        run: |
+          cd rel/latest/download && { command -v sha256sum >/dev/null && sha256sum elakyn-*.tar.gz || shasum -a 256 elakyn-*.tar.gz; } > SHASUMS256.txt && cd -
+          export HOME="$(mktemp -d)" ELAKYN_RELEASE_URL="file://$PWD/rel"
+          sh scripts/install.sh --non-interactive
+          got="$("$HOME/.elakyn/bin/elakyn" --version)"; echo "$got"; [ "$got" = "$WANT" ]
+
+  publish:
+    # tag v<version> on the claimed commit and publish, only after admit, ci, build and install all passed
+    needs: [admit, ci, build, install]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ needs.admit.outputs.commit }}", persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: "elakyn-*", path: dist, merge-multiple: true }
+      - name: checksums for exactly nine builds
+        run: |
+          cd dist; n="$(ls elakyn-*.tar.gz | wc -l)"; [ "$n" -eq 9 ] || { echo "expected 9 builds, got $n"; exit 1; }
+          sha256sum elakyn-*.tar.gz > SHASUMS256.txt; cat SHASUMS256.txt
+      - name: draft, upload, then publish as latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.admit.outputs.version }}
+          C: ${{ needs.admit.outputs.commit }}
+        run: |
+          scripts/release-notes.sh "$V" > notes.md
+          gh release create "v$V" --repo "$GITHUB_REPOSITORY" --target "$C" --title "Elakyn $V" --notes-file notes.md --draft dist/*
+          gh release edit "v$V" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          got="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" -q .tag_name)"; echo "latest is $got"; [ "$got" = "v$V" ]

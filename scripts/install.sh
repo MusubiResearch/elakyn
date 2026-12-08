@@ -193,15 +193,16 @@ add_line() { # file line
   printf '%s\n' "$2" >> "$1"
 }
 modify_path() {
-  local p line changed="" f z="${ZDOTDIR:-$HOME}" fishdir="${XDG_CONFIG_HOME:-$HOME/.config}/fish"
+  local p line changed="" f z="${ZDOTDIR:-$HOME}" fishdir="${XDG_CONFIG_HOME:-$HOME/.config}/fish" sn="${SHELL:-}"
+  sn="${sn##*/}"   # SHELL can be unset (containers, cron, CI)
   p="$(path_expr)"
   line="case \":\$PATH:\" in *\":$p:\"*) ;; *) export PATH=\"$p:\$PATH\" ;; esac $MARK"
-  if command -v zsh >/dev/null 2>&1 || [ "${SHELL##*/}" = zsh ] || [ -f "$z/.zshrc" ]; then
+  if command -v zsh >/dev/null 2>&1 || [ "$sn" = zsh ] || [ -f "$z/.zshrc" ]; then
     for f in "$z/.zshrc" "$z/.zprofile"; do add_line "$f" "$line" && changed="$changed $(tildify "$f")"; done
   fi
   for f in "$HOME/.bashrc" "$HOME/.profile"; do add_line "$f" "$line" && changed="$changed $(tildify "$f")"; done
   for f in "$HOME/.bash_profile" "$HOME/.bash_login"; do [ -f "$f" ] && add_line "$f" "$line" && changed="$changed $(tildify "$f")"; done
-  if command -v fish >/dev/null 2>&1 || [ "${SHELL##*/}" = fish ] || [ -d "$fishdir" ]; then
+  if command -v fish >/dev/null 2>&1 || [ "$sn" = fish ] || [ -d "$fishdir" ]; then
     add_line "$fishdir/conf.d/elakyn.fish" "contains -- \"$p\" \$PATH; or set -gx PATH \"$p\" \$PATH $MARK" && changed="$changed $(tildify "$fishdir")/conf.d/elakyn.fish"
   fi
   if [ "${GITHUB_ACTIONS:-}" = true ] && [ -n "${GITHUB_PATH:-}" ]; then printf '%s\n' "$BIN_DIR" >> "$GITHUB_PATH"; changed="$changed GITHUB_PATH"; fi
