@@ -16,12 +16,17 @@ const keep = ["ELAKYN_SANDBOX_BACKEND", "ELAKYN_SANDBOX", "ELAKYN_KEYRING", "PAT
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "elakyn-v09-")); home = join(dir, ".elakyn"); bin = join(dir, "agents"); mkdirSync(bin); proj = join(dir, "proj"); mkdirSync(proj);
   tools = join(dir, "tools"); mkdirSync(tools); symlinkSync("/bin/sh", join(tools, "sh"));
+  // Decoys sit on the real PATH for the whole file. Doctor and setup must not see them unless a test puts them on the PATH it injects.
+  const decoy = join(dir, "decoy"); mkdirSync(decoy);
+  for (const name of ["hermes", "opencode"]) writeFileSync(join(decoy, name), `#!/bin/sh\necho "${name} 9.9.9"\n`, { mode: 0o755 });
   saved = Object.fromEntries(keep.map(k => [k, process.env[k]])); process.env.ELAKYN_KEYRING = "file"; process.env.ELAKYN_HOME = home;
+  process.env.PATH = `${decoy}${saved.PATH ? `:${saved.PATH}` : ""}`;
 });
 const cwd0 = process.cwd();
 afterEach(() => { process.chdir(cwd0); for (const k of keep) saved[k] === undefined ? delete process.env[k] : (process.env[k] = saved[k]); detectSandbox(true); });
 const agentBin = (name: string, version: string) => writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} ${version}"\n`, { mode: 0o755 });
-const env = (extra: Record<string, string> = {}) => ({ HOME: dir, PATH: `${bin}:/usr/bin:/bin`, ...extra });
+/** PATH is only the stubs this test made, plus a sh. Never the machine's PATH, so a real hermes or opencode can't leak in. */
+const env = (extra: Record<string, string> = {}) => ({ HOME: dir, PATH: `${bin}:${tools}`, ...extra });
 const check = (r: ReturnType<typeof doctor>, id: string) => r.checks.find(c => c.id === id)!;
 const silent = <T>(f: () => Promise<T>) => async () => { const log = console.log; console.log = () => {}; try { return await f(); } finally { console.log = log; } };
 
@@ -33,8 +38,10 @@ test("doctor: every check is ok, warn or fail with a fix; no sandbox is a fail a
   for (const c of r.checks) { expect(["ok", "warn", "fail"]).toContain(c.status); if (c.status !== "ok") expect(c.fix ?? "").not.toBe(""); }
   expect(check(r, "fence").status).toBe("fail"); expect(r.ok).toBe(false);
   expect(check(r, "path").status).toBe("warn"); expect(check(r, "providers").status).toBe("warn"); expect(check(r, "agents").status).toBe("warn");
+  expect(check(r, "agents").detail).not.toContain("9.9.9");
   const cli = spawnSync(process.execPath, [MAIN, "doctor", "--json"], { encoding: "utf8", env: { ...env(), ELAKYN_HOME: home, ELAKYN_SANDBOX_BACKEND: "none", ELAKYN_KEYRING: "file" } });
   expect(cli.status).toBe(1); const j = JSON.parse(cli.stdout); expect(j.ok).toBe(false); expect(j.checks.find((c: any) => c.id === "fence").status).toBe("fail");
+  expect(j.checks.find((c: any) => c.id === "agents").detail).not.toContain("9.9.9");
   const txt = spawnSync(process.execPath, [MAIN, "doctor"], { encoding: "utf8", env: { ...env(), ELAKYN_HOME: home, ELAKYN_SANDBOX_BACKEND: "none", ELAKYN_KEYRING: "file", NO_COLOR: "1" } });
   expect(txt.status).toBe(1); expect(txt.stdout).toContain("✗ fence"); expect(txt.stdout).toContain("→ ");
 });
@@ -43,13 +50,14 @@ test("doctor: finds agents with versions, keys from the environment, and a healt
   agentBin("opencode", "1.4.2"); agentBin("claude", "2.1.0");
   mkdirSync(join(home, "bin"), { recursive: true, mode: 0o700 }); chmodSync(home, 0o700); writeFileSync(join(dir, "elakyn-real"), "#!/bin/sh\n", { mode: 0o755 });
   symlinkSync(join(dir, "elakyn-real"), join(home, "bin/elakyn"));
-  const r = doctor({ home, env: env({ PATH: `${join(home, "bin")}:${bin}:/usr/bin:/bin`, ANTHROPIC_API_KEY: "sk-ant-test" }), cwd: proj, escape: false });
+  const r = doctor({ home, env: env({ PATH: `${join(home, "bin")}:${bin}:${tools}`, ANTHROPIC_API_KEY: "sk-ant-test" }), cwd: proj, escape: false });
   expect(check(r, "agents").status).toBe("ok"); expect(check(r, "agents").detail).toContain("opencode 1.4.2"); expect(check(r, "agents").detail).toContain("claude 2.1.0");
+  expect(check(r, "agents").detail).not.toContain("9.9.9");
   expect(check(r, "providers").status).toBe("ok"); expect(check(r, "providers").detail).toContain("anthropic (env)");
   expect(check(r, "path").status).toBe("ok");
   // an older elakyn earlier on PATH is called out
   mkdirSync(join(dir, ".local/bin"), { recursive: true }); writeFileSync(join(dir, ".local/bin/elakyn"), "#!/bin/sh\n", { mode: 0o755 });
-  const r2 = doctor({ home, env: env({ PATH: `${join(dir, ".local/bin")}:${join(home, "bin")}:/usr/bin:/bin` }), cwd: proj, escape: false });
+  const r2 = doctor({ home, env: env({ PATH: `${join(dir, ".local/bin")}:${join(home, "bin")}:${tools}` }), cwd: proj, escape: false });
   expect(check(r2, "path").status).toBe("warn"); expect(check(r2, "path").fix).toContain("0.8 launcher");
 });
 
@@ -76,7 +84,8 @@ test("setup --non-interactive asks nothing, saves the name owner-only, and repor
   expect(r.stdout).toContain("I won't start my tools until there is one");
   // the plain explanation: one assistant, open-source agents' tools underneath, and each one's install state
   expect(r.stdout).toContain("Kin is one assistant"); expect(r.stdout).toContain("Hermes Agent (MIT): provides file editing");
-  expect(r.stdout).toMatch(/opencode\s+(not installed|[0-9.]+)\s+OpenCode \(MIT\): (would )?provides? code search/);
+  expect(r.stdout).toMatch(/hermes\s+0\.6\.0/); expect(r.stdout).not.toContain("9.9.9");
+  expect(r.stdout).toMatch(/opencode\s+not installed\s+OpenCode \(MIT\): would provide code search/);
   const p = JSON.parse(readFileSync(join(home, "tui.json"), "utf8")); expect(p.name).toBe("Ada"); expect(p.setup.version).toBe(VERSION);
   expect(statSync(join(home, "tui.json")).mode & 0o777).toBe(0o600); expect(statSync(home).mode & 0o777).toBe(0o700);
   // re-runnable: it greets you back
@@ -92,39 +101,39 @@ const scripted = (answers: (string | null)[], confirms: (boolean | null)[] = [])
 };
 
 test("setup, interactively: name, skip the provider, offer an agent, and never install without a yes", silent(async () => {
-  process.env.ELAKYN_SANDBOX_BACKEND = "none"; process.env.PATH = `${bin}:/usr/bin:/bin`; agentBin("npm", "10.0.0");
+  process.env.ELAKYN_SANDBOX_BACKEND = "none"; agentBin("npm", "10.0.0");
   const ran: string[] = []; const io = scripted(["Grace", "", "codex"], [false]);
-  expect(await setup({ io, home, cwd: proj, escape: false, install: c => { ran.push(c); return 0; } })).toBe(0);
+  expect(await setup({ io, home, cwd: proj, escape: false, env: env(), install: c => { ran.push(c); return 0; } })).toBe(0);
   expect(JSON.parse(readFileSync(join(home, "tui.json"), "utf8")).name).toBe("Grace");
   expect(io.asked.some(q => /Run it now/.test(q))).toBe(true); expect(ran).toEqual([]);
   // and with a yes, it runs exactly the official command
   const io2 = scripted(["", "", "codex"], [true]);
-  await setup({ io: io2, home, cwd: proj, escape: false, install: c => { ran.push(c); return 0; } });
+  await setup({ io: io2, home, cwd: proj, escape: false, env: env(), install: c => { ran.push(c); return 0; } });
   expect(ran).toEqual(["npm install -g @openai/codex"]);
 }));
 
 test("setup: Esc at any question skips the rest and still saves what was answered", silent(async () => {
   process.env.ELAKYN_SANDBOX_BACKEND = "none";
-  const io = scripted([null]); expect(await setup({ io, home, cwd: proj, escape: false })).toBe(0);
+  const io = scripted([null]); expect(await setup({ io, home, cwd: proj, escape: false, env: env() })).toBe(0);
   expect(io.asked.length).toBe(1); expect(JSON.parse(readFileSync(join(home, "tui.json"), "utf8")).setup.version).toBe(VERSION);
-  const io2 = scripted(["Lin", null]); expect(await setup({ io: io2, home, cwd: proj, escape: false })).toBe(0);
+  const io2 = scripted(["Lin", null]); expect(await setup({ io: io2, home, cwd: proj, escape: false, env: env() })).toBe(0);
   expect(io2.asked.length).toBe(2); expect(JSON.parse(readFileSync(join(home, "tui.json"), "utf8")).name).toBe("Lin");
 }));
 
 // ---- spool add
 test("spool add shows the official command and runs it only after a yes", silent(async () => {
-  process.env.PATH = `${bin}:${tools}`; process.chdir(proj); const ran: string[] = [];
+  process.chdir(proj); const ran: string[] = []; const isolated = env();
   const run = (c: string) => { ran.push(c); return 0; };
-  expect(await spoolAdd("opencode", scripted([], [false]), run)).toBe(0); expect(ran).toEqual([]);
-  expect(await spoolAdd("opencode", scripted([], [null]), run)).toBe(0); expect(ran).toEqual([]);           // Esc is a no
-  expect(await spoolAdd("opencode", { ...scripted([]), interactive: false }, run)).toBe(0); expect(ran).toEqual([]); // no terminal: never runs
-  expect(await spoolAdd("grok", scripted([], [true]), run)).toBe(0);
-  expect(await spoolAdd("hermes", scripted([], [true]), run)).toBe(0);
+  expect(await spoolAdd("opencode", scripted([], [false]), run, isolated)).toBe(0); expect(ran).toEqual([]);
+  expect(await spoolAdd("opencode", scripted([], [null]), run, isolated)).toBe(0); expect(ran).toEqual([]);           // Esc is a no
+  expect(await spoolAdd("opencode", { ...scripted([]), interactive: false }, run, isolated)).toBe(0); expect(ran).toEqual([]); // no terminal: never runs
+  expect(await spoolAdd("grok", scripted([], [true]), run, isolated)).toBe(0);
+  expect(await spoolAdd("hermes", scripted([], [true]), run, isolated)).toBe(0);
   expect(ran).toEqual(["curl -fsSL https://x.ai/cli/install.sh | bash", "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash"]);
-  expect(await spoolAdd("claude", scripted([], [true]), run)).toBe(1);                                  // npm isn't on this PATH
-  agentBin("npm", "10.0.0"); expect(await spoolAdd("claude", scripted([], [true]), run)).toBe(0); expect(ran.at(-1)).toBe("npm install -g @anthropic-ai/claude-code");
-  agentBin("opencode", "1.4.2"); const io = scripted([], [true]); expect(await spoolAdd("opencode", io, run)).toBe(0); expect(io.asked).toEqual([]); // already here: nothing to ask
-  expect(await spoolAdd("cursor", scripted([]), run)).toBe(1);
+  expect(await spoolAdd("claude", scripted([], [true]), run, isolated)).toBe(1);                                  // npm isn't on this PATH
+  agentBin("npm", "10.0.0"); expect(await spoolAdd("claude", scripted([], [true]), run, isolated)).toBe(0); expect(ran.at(-1)).toBe("npm install -g @anthropic-ai/claude-code");
+  agentBin("opencode", "1.4.2"); const io = scripted([], [true]); expect(await spoolAdd("opencode", io, run, isolated)).toBe(0); expect(io.asked).toEqual([]); // already here: nothing to ask
+  expect(await spoolAdd("cursor", scripted([]), run, isolated)).toBe(1);
 }));
 
 // ---- fence-first, through the OpenCode spool the TUI uses

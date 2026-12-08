@@ -118,6 +118,22 @@ export function winRate(entries: { kind: string; body: any }[]): Record<string, 
 
 // ---- 4. Kin as coordinator ----
 export interface Plan { parts: Assignment[]; conflicts: string[] }
+/** Files more than one part changed. Those stay out of the project until the overlap is sorted out. */
+export function heldBack(groups: { path: string }[][]): string[] {
+  const n = new Map<string, number>();
+  for (const g of groups) for (const c of g) n.set(c.path, (n.get(c.path) ?? 0) + 1);
+  return [...n].filter(([, k]) => k > 1).map(([p]) => p).sort();
+}
+
+/** What the chat loop does with one ask. A goal's own next step stays with Kin. A short line stays with her too.
+ *  A long job, or one with separate parts, goes through the Shuttle when a helper can carry it. */
+export function chatRoutes(text: string, own: ModelProfile, models: ModelProfile[], have: { hermes?: boolean; opencode?: boolean } = {}): { go: boolean; plan: Assignment[] } {
+  const plan = route(text, own, models, have);
+  if (text.startsWith("[Goal,")) return { go: false, plan };
+  const sized = sizeJob(text);
+  return { go: plan.some(a => a.helper !== "kin") && (sized.long || sized.parts.length > 1), plan };
+}
+
 /** Kin splits a job into its parts, routes each, runs them at once in separate copies, and finds where two touched one file. */
 export async function coordinate(o: { project: string; root: string; job: string; own: ModelProfile; models: ModelProfile[]; have: { hermes?: boolean; opencode?: boolean }; work: Worker; signal?: AbortSignal; core: CoreBridge }): Promise<{ plan: Plan; attempts: Attempt[]; changes: Change[] }> {
   const parts = route(o.job, o.own, o.models, o.have);
@@ -126,8 +142,7 @@ export async function coordinate(o: { project: string; root: string; job: string
     try { const r = await o.work(scratch, a, o.signal); return { a, scratch, output: r.output, changes: diffTrees(o.project, scratch) } as Attempt; }
     catch (e: any) { return { a, scratch, output: "", changes: [], error: String(e?.message ?? e).slice(0, 300) } as Attempt; }
   }));
-  const seen = new Map<string, number>(); for (const t of attempts) for (const c of t.changes) seen.set(c.path, (seen.get(c.path) ?? 0) + 1);
-  const conflicts = [...seen].filter(([, n]) => n > 1).map(([p]) => p);
+  const conflicts = heldBack(attempts.map(t => t.changes));
   const changes = attempts.flatMap(t => t.changes.filter(c => !conflicts.includes(c.path)));
   o.core.journal("shuttle.coordinate", { job: o.job.slice(0, 200), parts: parts.map(p => ({ helper: p.helper, model: p.model, job: p.job.slice(0, 120) })), conflicts, files: changes.length });
   return { plan: { parts, conflicts }, attempts, changes };

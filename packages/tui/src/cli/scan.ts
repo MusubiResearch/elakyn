@@ -28,7 +28,7 @@ export async function deepScan(a: Accounts, o: { cwd?: string; home?: string; en
   const local = (await a.probeLocal().catch(() => [] as string[])).map(id => ({ id, models: [] as string[] }));
   for (const l of local) l.models = (await a.models(l.id).catch(() => [] as string[])).map(m => m.slice(l.id.length + 1));
   const envKeys = a.providers().filter(p => !p.local).flatMap(p => p.env.filter(v => env[v]?.trim()).slice(0, 1).map(v => ({ provider: p.id, variable: v })));
-  const found = findAgents(cwd, env), hermesPy = (() => { try { return findHermesPython(cwd); } catch { return undefined; } })();
+  const found = findAgents(cwd, env), hermesPy = (() => { try { return findHermesPython(cwd, env); } catch { return undefined; } })();
   const agents = found.map(f => { const d = AGENTS.find(x => x.id === f.id)!;
     const installed = !!f.path || (f.id === "hermes" && !!hermesPy);
     return { id: f.id, name: f.name, installed, version: f.version ?? (installed ? "installed" : undefined), drives: d.drives, mcp: installed ? mcpServers(f.id, o.home) : [] }; });

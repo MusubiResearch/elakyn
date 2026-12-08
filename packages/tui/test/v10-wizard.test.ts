@@ -54,8 +54,14 @@ test("the scan reads each agent's MCP server names from its own config, never th
 test("one scan finds the local brain, env keys by name only, and defaults control to what Kin drives", async () => {
   const srv = Bun.serve({ port: 0, fetch: () => Response.json({ data: [{ id: "qwen3:14b" }] }) });
   const { a } = acct(`http://127.0.0.1:${srv.port}/v1`);
-  const s = await deepScan(a, { env: { PATH: "/usr/bin:/bin", NOPE_KEY: "x" } });
+  const decoy = mkdtempSync(join(tmpdir(), "elakyn-decoy-")); const empty = mkdtempSync(join(tmpdir(), "elakyn-nopath-"));
+  for (const name of ["hermes", "opencode"]) writeFileSync(join(decoy, name), `#!/bin/sh\necho "${name} 9.9.9"\n`, { mode: 0o755 });
+  const savedPath = process.env.PATH; process.env.PATH = `${decoy}${savedPath ? `:${savedPath}` : ""}`;
+  try {
+  const s = await deepScan(a, { env: { PATH: empty, NOPE_KEY: "x" } });
   expect(s.local).toEqual([{ id: "ollama", models: ["qwen3:14b"] }]); expect(JSON.stringify(s)).not.toContain("NOPE");
+  expect(s.agents.every(x => !x.installed)).toBe(true); expect(JSON.stringify(s.agents)).not.toContain("9.9.9");
   const c = defaultControl({ ...s, agents: [{ id: "hermes", name: "Hermes", installed: true, drives: "edit", mcp: [] }, { id: "codex", name: "Codex", installed: true, mcp: [] }, { id: "grok", name: "Grok", installed: false, mcp: [] }] });
   expect(c).toEqual({ hermes: true, codex: false }); srv.stop();
+  } finally { if (savedPath === undefined) delete process.env.PATH; else process.env.PATH = savedPath; }
 });

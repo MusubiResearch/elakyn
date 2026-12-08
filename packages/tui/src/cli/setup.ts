@@ -11,10 +11,10 @@ import { spoolAdd } from "./spool.ts";
 import { deepScan, defaultControl } from "./scan.ts";
 import { c, flagValue, hasFlag, mark, say, ttyIO, type IO } from "./term.ts";
 
-export interface SetupOptions { io?: IO; home?: string; name?: string; cwd?: string; escape?: boolean; accounts?: Accounts; install?: (cmd: string) => number }
+export interface SetupOptions { io?: IO; home?: string; name?: string; cwd?: string; escape?: boolean; accounts?: Accounts; install?: (cmd: string) => number; env?: NodeJS.ProcessEnv }
 
 export async function setup(o: SetupOptions = {}): Promise<number> {
-  const io = o.io ?? ttyIO(), home = o.home ?? defaultHome(); let prefs = loadPrefs(home);
+  const io = o.io ?? ttyIO(), home = o.home ?? defaultHome(), env = o.env ?? process.env; let prefs = loadPrefs(home);
   const save = () => savePrefs(prefs = { ...prefs, setup: { at: new Date().toISOString(), version: VERSION } }, home);
   const skipped = () => { save(); say("Skipped the rest. Run elakyn setup whenever you like."); return 0; };
 
@@ -45,7 +45,7 @@ export async function setup(o: SetupOptions = {}): Promise<number> {
   console.log(`\n${c.madder("◆")} ${c.bold("What's on this machine")}`);
   console.log("  Kin is one assistant. Underneath, she can drive tools from the agents you already have, each call through");
   console.log("  her Gate and inside the fence. Here's everything I found:");
-  const cwd = o.cwd ?? process.cwd(), sc = await deepScan(a, { cwd });
+  const cwd = o.cwd ?? process.cwd(), sc = await deepScan(a, { cwd, env, home });
   for (const l of sc.local) console.log(`  ${mark.ok()} ${"brain".padEnd(9)} ${l.id}: ${l.models.slice(0, 4).join(", ") || "no models"}${c.dim(" (local)")}`);
   for (const k of sc.envKeys) console.log(`  ${mark.ok()} ${"key".padEnd(9)} ${k.provider} ${c.dim(`from ${k.variable} (the value stays with you)`)}`);
   for (const x of sc.agents) { const lic = AGENTS.find(y => y.id === x.id)?.license;
@@ -65,7 +65,7 @@ export async function setup(o: SetupOptions = {}): Promise<number> {
   const missing = sc.agents.filter(x => !x.installed).map(x => x.id);
   if (missing.length && io.interactive) {
     const ans = await io.ask(`Add one? (${missing.join(", ")})`, ""); if (ans === null) return skipped();
-    if (ans) { if (AGENTS.some(x => x.id === ans.toLowerCase())) await spoolAdd(ans, io, o.install); else console.log(`  No agent called ${ans}. Later: elakyn spool add <agent>`); }
+    if (ans) { if (AGENTS.some(x => x.id === ans.toLowerCase())) await spoolAdd(ans, io, o.install, env); else console.log(`  No agent called ${ans}. Later: elakyn spool add <agent>`); }
   } else if (missing.includes("hermes")) console.log(`  Kin edits, searches and runs commands with Hermes Agent's tools. Add them: elakyn spool add hermes`);
 
   save();
