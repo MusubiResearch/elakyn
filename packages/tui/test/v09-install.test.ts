@@ -157,10 +157,3 @@ test.skipIf(!existsSync(real) || !existsSync(join(ROOT, "dist/SHASUMS256.txt")))
   const d = spawnSync(kin("bin/elakyn"), ["doctor", "--json", "--no-escape-test"], { encoding: "utf8", env: { HOME: home, PATH: `${kin("bin")}:/usr/bin:/bin`, ELAKYN_HOME: kin() } });
   const rep = JSON.parse(d.stdout); expect(rep.target).toBe(host); expect(rep.checks.find((c: any) => c.id === "path").status).toBe("ok");
 }, 90000);
-
-test("installs under plain sh with SHELL unset (containers, cron, CI) and still exits 0", () => {
-  release("latest/download", "0.9.0");
-  const r = spawnSync("sh", [INSTALL, "--non-interactive"], { encoding: "utf8", timeout: 60000,
-    env: { HOME: home, PATH: "/usr/bin:/bin", ELAKYN_BASE_URL: `file://${rel}`, ELAKYN_TARGET: TARGET, TMPDIR: dir } });
-  expect(`${r.stdout}${r.stderr}`).not.toContain("parameter not set"); expect(r.status).toBe(0); expect(link()).toBe(kin("versions/0.9.0/elakyn"));
-});

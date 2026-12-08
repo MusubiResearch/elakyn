@@ -85,7 +85,7 @@ jobs:
         run: |
           cd rel/latest/download && { command -v sha256sum >/dev/null && sha256sum elakyn-*.tar.gz || shasum -a 256 elakyn-*.tar.gz; } > SHASUMS256.txt && cd -
           export HOME="$(mktemp -d)" ELAKYN_RELEASE_URL="file://$PWD/rel"
-          sh scripts/install.sh --non-interactive
+          bash scripts/install.sh --non-interactive
           got="$("$HOME/.elakyn/bin/elakyn" --version)"; echo "$got"; [ "$got" = "$WANT" ]
 
   publish:

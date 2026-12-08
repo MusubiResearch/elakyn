@@ -194,7 +194,7 @@ add_line() { # file line
 }
 modify_path() {
   local p line changed="" f z="${ZDOTDIR:-$HOME}" fishdir="${XDG_CONFIG_HOME:-$HOME/.config}/fish" sn="${SHELL:-}"
-  sn="${sn##*/}"   # SHELL can be unset (containers, cron, CI)
+  sn="${sn##*/}"   # SHELL can be unset when this is run by something other than bash
   p="$(path_expr)"
   line="case \":\$PATH:\" in *\":$p:\"*) ;; *) export PATH=\"$p:\$PATH\" ;; esac $MARK"
   if command -v zsh >/dev/null 2>&1 || [ "$sn" = zsh ] || [ -f "$z/.zshrc" ]; then
