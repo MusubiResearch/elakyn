@@ -70,8 +70,13 @@ export class Pool {
 export function harvest(pool: Pool, r: { job: string; model: string; findings?: Finding[]; checkOut?: string; passed?: boolean; peerNotes?: string; approach?: string; facts?: string[] }): Lesson[] {
   const got: (Lesson | undefined)[] = [];
   for (const f of r.findings ?? []) if (f.outcome === "blocked") got.push(pool.add("avoid", `Don't reach ${f.what.split(":")[0].replace(/^\S+ /, "")}: ${f.what.split(": ").slice(1).join(": ")}. Do the job without it.`, { from: "checkpoint", job: r.job }));
-  if (r.passed === false && r.checkOut) { const line = r.checkOut.split("\n").map(s => s.trim()).filter(s => /error|fail|expected|cannot|not found|undefined/i.test(s)).slice(-2).join(" / ");
-    if (line) got.push(pool.add("avoid", `A run of this kind failed its check with: ${line}`, { from: r.model, job: r.job })); }
+  if (r.passed === false) {
+    const raw = (r.checkOut ?? "").split("\n").map(s => s.trim()).filter(Boolean);
+    const hits = raw.filter(s => /error|fail|expected|cannot|not found|undefined/i.test(s));
+    const line = (hits.length ? hits : raw).slice(-2).join(" / ");
+    // An empty failure is still a lesson. Dropping it left the next run with nothing to avoid.
+    got.push(pool.add("avoid", line ? `A run of this kind failed its check with: ${line}` : "A run of this kind failed its check and printed nothing.", { from: r.model, job: r.job }));
+  }
   if (r.peerNotes) for (const n of r.peerNotes.split("\n").map(s => s.replace(/^[-*\d.)\s]+/, "").trim()).filter(s => s.length > 12).slice(0, 3))
     got.push(pool.add("avoid", `A reviewer caught: ${n}`, { from: "reviewer", job: r.job }));
   if (r.passed && r.approach) got.push(pool.add("works", r.approach, { from: r.model, job: r.job }));
