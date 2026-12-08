@@ -10,6 +10,12 @@ rl.on("line", async line => { const m = JSON.parse(line);
   if (m.method === "initialize") send({ id: m.id, result: { protocolVersion: 1, agentInfo: { name: "Fake", version: "9.9" }, agentCapabilities: {} } });
   else if (m.method === "session/new") send({ id: m.id, result: { sessionId: "ses_fake", configOptions: [{ id: "model", options: [{ value: "fake/a" }, { value: "fake/b" }] }] } });
   else if (m.method === "session/set_config_option") send({ id: m.id, result: {} });
+  else if (m.method === "session/prompt" && m.params.prompt.at(-1).text.startsWith("escape")) { const s = m.params.sessionId;
+    const opts = [{ optionId: "once", kind: "allow_once" }, { optionId: "always", kind: "allow_always" }, { optionId: "reject", kind: "reject_once" }];
+    const target = process.env.ELAKYN_TEST_PROJECT || "/tmp/not-the-scratch";
+    const a = await ask({ sessionId: s, toolCall: { toolCallId: "e1", title: "write outside the copy", kind: "edit", locations: [{ path: target }] }, options: opts });
+    upd(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `escape=${a.outcome?.optionId ?? "none"}` } });
+    send({ id: m.id, result: { stopReason: "end_turn" } }); }
   else if (m.method === "session/prompt" && m.params.prompt.at(-1).text.startsWith("odd")) { const s = m.params.sessionId; // hostile-ish harness
     const opts = [{ optionId: "once", kind: "allow_once" }, { optionId: "reject", kind: "reject_once" }];
     const a = await ask({ sessionId: s, toolCall: { toolCallId: "o1", title: "do odd thing", kind: "other" }, options: opts });
