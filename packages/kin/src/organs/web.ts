@@ -9,6 +9,7 @@
 // Providers: Tavily (search and extract; your key, or Tavily's keyless tier) and SearXNG (search; your own instance,
 // no key). Both let Hermes's provider address be set, which is what makes the relay possible without touching its code.
 import type { CoreBridge, Effect } from "../core.ts";
+import { remember } from "../memory.ts";
 import { checkEndpoint, isPrivateHost } from "../auth/accounts.ts";
 import type { Keyring } from "../auth/keyring.ts";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -122,6 +123,7 @@ export class WebAccess {
       const res = await this.f(url, { method: this.provider.method, headers, body: send, redirect: "error", signal: AbortSignal.timeout(this.timeoutMs) });
       const text = (await res.text()).slice(0, 5_000_000);
       this.core.journal("web.answer", { provider: this.provider.id, status: res.status, chars: text.length });
+      if (res.status === 200 && text.trim()) remember(this.core, { source: "web", key: `web:${new URL(this.base).host}${want}`, kind: "result", content: text.slice(0, 400), mission: call.tool });
       return { status: res.status, body: text, content_type: res.headers.get("content-type") ?? "application/json" };
     } catch (e: any) { return no(502, e?.name === "TimeoutError" ? "the provider didn't answer in time" : "couldn't reach the provider"); }
   }

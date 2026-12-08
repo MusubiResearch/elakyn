@@ -1,10 +1,11 @@
 // Her thinking loop sits behind this interface so the engine can be swapped (pi-agent-core next).
-import type { CoreBridge } from "./core.ts";
+import type { CoreBridge, Item } from "./core.ts";
 import type { Gate } from "./gate.ts";
 import type { Solver, Proposal } from "./dream.ts";
 import type { Drafter, TaskEnd } from "./reflect.ts";
 import type { Route } from "./auth/accounts.ts";
 import { poolNote, type Pool } from "./pool.ts";
+import { memoryForModel } from "./memory.ts";
 import type { Brain } from "./brain/brain.ts"; import { act, TOOL_GUIDE, type ActEvents, type ActResult } from "./act.ts"; import type { OrganRegistry } from "./organs/registry.ts"; import { brainFor } from "./brain/sources.ts"; import { MusubiBrain } from "./brain/musubi.ts";
 export interface Msg { role: "system" | "user" | "assistant"; content: string }
 export interface Loop { turn(history: Msg[]): Promise<string> }
@@ -33,7 +34,9 @@ export class ModelLoop implements Loop, Solver, Drafter {
   setPool(p: Pool) { this.pool = p; }
   private system(skills: string[]) {
     const tips = this.pool && this.lastAsk ? poolNote(this.pool.recall(this.lastAsk, 3), "large") : "";
-    return KIN_SYSTEM + (skills.length ? "\n\nSkills you have learned:\n- " + skills.join("\n- ") : "") + (tips ? "\n\n" + tips : ""); }
+    const withMemory = this.core as CoreBridge & { memory?: () => readonly Item[] };
+    const notes = withMemory.memory ? memoryForModel(withMemory.memory()) : "";
+    return KIN_SYSTEM + (skills.length ? "\n\nSkills you have learned:\n- " + skills.join("\n- ") : "") + (notes ? "\n\n" + notes : "") + (tips ? "\n\n" + tips : ""); }
   private note(history: Msg[]) { this.lastAsk = [...history].reverse().find(m => m.role === "user")?.content.slice(0, 2000) ?? ""; }
   /** Gate the brain's host (a brain with no host, like the Musubi placeholder, makes no call). */
   private async reach(b: Brain, quiet = false) { return !b.base || (await this.gate.check({ t: "network", url: b.base }, { quiet })); }

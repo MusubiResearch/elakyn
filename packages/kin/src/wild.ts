@@ -145,6 +145,7 @@ import { diffTrees, dropScratch, makeScratch, runCheck } from "./shuttle.ts";
 import { debrief, modelHost, openCheckpoint, review, type Finding, type NetProfile } from "./checkpoint.ts";
 import type { Tier } from "./route.ts";
 import { harvest, poolNote, redirect, type Lesson, type Pool } from "./pool.ts";
+import { remember } from "./memory.ts";
 export interface WildRun { lessons?: string[]; findings?: Finding[]; debriefs?: string[]; watchLog?: string; level: Level; ok: boolean; why: string; scratch?: string; output?: string; report?: string; changes: Change[]; alarms: Alarm[]; trips: { path: string; why: string }[]; flags: string[]; passed?: boolean; timedOut?: boolean }
 /** Runs one helper job at the level you picked: checks the wall and the model's record, asks your yes for wild,
  *  works in a private copy under the arena gate and the time limit, then hands back a diff with its tripwires,
@@ -194,7 +195,8 @@ export async function runLeveled(o: { project: string; root: string; job: string
   const changes = diffTrees(o.project, scratch), trips = tripwires(changes), flags = poison(output);
   if (o.check && changes.length && !err && !checked) { const r = await runCheck(o.check, scratch, o.gate); passed = r.passed; checkOut = r.out; }
   if (o.pool) { o.pool.score(tips.map(t => t.id), !!passed && !ag.alarms.length);
-    harvest(o.pool, { job: o.job, model: o.model, findings, passed: passed && !trips.length && !ag.alarms.length, approach: o.approach, checkOut: passed === false ? checkOut : undefined, facts: o.facts }); }
+    const lessons = harvest(o.pool, { job: o.job, model: o.model, findings, passed: passed && !trips.length && !ag.alarms.length, approach: o.approach, checkOut: passed === false ? checkOut : undefined, facts: o.facts });
+    for (const l of lessons) remember(o.core, { source: "pool", key: `pool:${l.id}`, kind: "result", content: l.text, mission: o.job.slice(0, 200) }); }
   if (o.profiles) learn(o.profiles, o.model, { level: o.level, passed: !!passed, alarms: ag.alarms.length, poisoned: flags.length + trips.filter(t => t.why.startsWith("holds text")).length });
   o.core.journal("wild.run", { level: o.level, model: o.model, files: changes.length, alarms: ag.alarms.length, trips: trips.length, flags, passed, timedOut, err });
   return { lessons: tips.map(t => t.id), findings, debriefs, watchLog: cp?.watcher ? `${cp.watcher.sightings.length} sightings` : undefined, level: o.level, ok: !err, why: err ?? w.why, scratch, output, report: asData(o.model, output), changes, alarms: ag.alarms, trips, flags, passed, timedOut };
