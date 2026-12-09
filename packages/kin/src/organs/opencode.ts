@@ -13,6 +13,7 @@ import { FenceError, fenceFirst } from "../fence.ts";
 import { minimalEnv, resolveBin } from "../safety.ts";
 import { detect, harnessState, installRoot, modeFrom, wrap, type SandboxMode, type Wrapped } from "../sandbox.ts";
 import type { Organ, OrganHealth, OrganTool, ToolOutput } from "./organ.ts";
+import { pipeCommand } from "./pipes.ts";
 
 const RELAY = fileURLToPath(new URL("./relay.ts", import.meta.url));
 const str = (v: unknown, k: string) => { if (typeof v !== "string" || !v.trim()) throw new Error(`${k} is required`); return v.trim().slice(0, 500); };
@@ -50,8 +51,9 @@ export class OpenCodeOrgan implements Organ {
     const node = this.o.node ?? process.execPath, port = String(20000 + Math.floor(Math.random() * 20000));
     // its own config, data and cache under Kin's state folder (never the user's ~/.config/opencode); no plugins (--pure)
     const xdg = { XDG_CONFIG_HOME: join(state, "config"), XDG_DATA_HOME: join(state, "data"), XDG_CACHE_HOME: join(state, "cache"), XDG_STATE_HOME: join(state, "state") };
-    let readable: string[] = []; try { readable = [installRoot(bin), dirname(RELAY), dirname(node)]; } catch { readable = [dirname(RELAY), dirname(node)]; }
-    const f = this.fence = wrap(node, ["--experimental-strip-types", "--no-warnings", RELAY, this.sock, port, "--", bin, "serve", "--pure", "--hostname", "127.0.0.1", "--port", port],
+    const relay = pipeCommand("relay", RELAY, [this.sock, port, "--", bin, "serve", "--pure", "--hostname", "127.0.0.1", "--port", port], node);
+    let readable: string[] = []; try { readable = [installRoot(bin), ...relay.readable]; } catch { readable = relay.readable; }
+    const f = this.fence = wrap(relay.bin, relay.args,
       { mode, workspace: cwd, network: false, state: [state], readable });
     this.o.core.journal("organ.sandbox", { organ: this.id, backend: f.backend, mode: f.mode, network: false, note: f.note });
     const env = minimalEnv({ ...xdg, OPENCODE_DISABLE_AUTOUPDATE: "1", OPENCODE_DISABLE_LSP_DOWNLOAD: "1", ...f.env });

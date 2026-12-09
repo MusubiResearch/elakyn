@@ -16,6 +16,13 @@ if (process.env.ELAKYN_BUILD_LIBC === "musl") process.env.OPENTUI_LIBC ??= "musl
 const argv = process.argv.slice(2), cmd = argv[0];
 const exit = (code: number) => process.exit(code);
 
+// Internal: the relay and bridge Kin starts inside a fence. A release binary has no .ts files to run, so it runs itself.
+if (cmd === "__relay" || cmd === "__bridge") {
+  const { runRelay, runBridge } = await import("../../kin/src/organs/pipes.ts");
+  (cmd === "__relay" ? runRelay : runBridge)(argv.slice(1));
+  await new Promise(() => {}); // runs until its child exits (it calls process.exit)
+}
+
 if (cmd === "--version" || cmd === "-v" || cmd === "version") {
   console.log(`elakyn ${VERSION}`); if (cmd === "version" || argv.includes("--verbose")) console.log(`"${CODENAME}" · ${TARGET} · bun ${process.versions.bun ?? "?"}`); exit(0);
 }

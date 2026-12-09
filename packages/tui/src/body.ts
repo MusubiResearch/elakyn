@@ -3,7 +3,7 @@
 // to the Hermes organ for now), and the one Gate asks on the approval card like everything else.
 import { relative } from "node:path";
 import { LspOrgan, lspFor, OpenCodeOrgan, McpOrgan, loadMcpServers, HelpersOrgan, hermesRunner, helperInstalled, routeChatJob, detect as detectSandbox, type Pool, type ModelProfile, type Route } from "../../kin/src/index.ts";
-import { OrganRegistry, HermesOrgan, findHermesPython, webFromHome, plainWhy, abilities, loadWebChoice, webKeyId, builtOn, abilitySkills, stepVia, type AbilityRow, type CoreBridge, type Gate, type ModelLoop, type Msg, type CallResult, type Keyring, type SandboxMode } from "../../kin/src/index.ts";
+import { OrganRegistry, HermesOrgan, findHermesPython, turnNotes, webFromHome, plainWhy, abilities, loadWebChoice, webKeyId, builtOn, abilitySkills, stepVia, type AbilityRow, type CoreBridge, type Gate, type ModelLoop, type Msg, type CallResult, type Keyring, type SandboxMode } from "../../kin/src/index.ts";
 import type { App, AbilityDot } from "./app.ts";
 
 /** The Gate's folder-trust card: what it shows and why, in Kin's words, from the fence as it stands. */
@@ -106,7 +106,9 @@ export class Body {
 /** One turn with tools: a bubble per step of text, a row per tool call, Gate questions as approval cards. */
 export async function kinTurn(o: { app: App; thread: string; loop: ModelLoop; registry: OrganRegistry; history: Msg[]; signal?: AbortSignal; cwd?: string;
   /** The user's own words this turn. A long or split ask may go to a helper before the model sees it. */
-  said?: string; routeJob?: (text: string) => Promise<{ ok: boolean; text: string; summary: string } | undefined> }): Promise<string> {
+  said?: string; routeJob?: (text: string) => Promise<{ ok: boolean; text: string; summary: string } | undefined>;
+  /** Gets what her tools did this turn (turnNotes), to keep in the thread's history for the next turn. */
+  keep?: (notes: string) => void }): Promise<string> {
   const { app, thread } = o; let bubble: ReturnType<App["say"]> | undefined, step = -1, all = "", history = o.history;
   const close = () => { bubble?.done(); bubble = undefined; };
   try {
@@ -125,6 +127,7 @@ export async function kinTurn(o: { app: App; thread: string; loop: ModelLoop; re
       onTool: s => { close(); const { label, detail } = toolLabel(s.name, s.args, o.cwd); const row = app.tool(label, detail, thread); app.busy(`${label} ${detail}`.trim().slice(0, 40), thread);
         return res => { const v = toolSummary(s.name, res); row.via(stepVia(res.entry)); if (v.output) row.output(v.output); row.done(v.ok, v.summary); app.busy("thinking", thread); }; },
     }, o.signal);
+    o.keep?.(turnNotes(r.messages));
     if (!bubble && !r.content && r.stopped !== "aborted") { bubble = app.say("kin", "", thread); bubble.set(r.stopped === "limit" ? "I stopped after too many steps. Tell me how to go on." : "Done."); }
     if (r.stopped === "limit" && bubble) bubble.append("\n\nI stopped after too many steps. Tell me how to go on.");
     return r.content || all;

@@ -15,6 +15,7 @@ import type { Organ, OrganHealth, OrganTool, ToolOutput } from "./organ.ts";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openCheckpoint, type NetProfile, type Sighting } from "../checkpoint.ts";
+import { pipeCommand } from "./pipes.ts";
 const BRIDGE = fileURLToPath(new URL("../bridge.ts", import.meta.url));
 
 /** network: false (default, none); a profile name; or true, which means "open". Any network goes through Kin's
@@ -54,9 +55,10 @@ export class McpOrgan implements Organ {
     if (profile) { const allow = (this.cfg.allow ?? []).filter(h => /^[a-z0-9.-]{1,253}$/i.test(h));
       this.cp = await openCheckpoint({ home: this.o.home ?? state, job: `mcp-${this.server}`, profile, model: profile === "locked" ? allow : [], allow,
         onFlag: s => this.o.core.journal("organ.flag", { organ: this.id, host: s.host, flag: s.flag, why: s.why, allowed: s.allow }) }); }
-    const [runBin, runArgs] = this.cp ? [process.execPath, ["--experimental-strip-types", "--no-warnings", BRIDGE, this.cp.socket, "18119", "--", bin, ...(this.cfg.args ?? [])]] : [bin, this.cfg.args ?? []];
+    const pipe = this.cp ? pipeCommand("bridge", BRIDGE, [this.cp.socket, "18119", "--", bin, ...(this.cfg.args ?? [])]) : undefined;
+    const [runBin, runArgs] = pipe ? [pipe.bin, pipe.args] : [bin, this.cfg.args ?? []];
     const f = this.fence = wrap(runBin, runArgs, { mode, workspace: cwd, network: false, state: [state, ...(this.cp ? [dirname(this.cp.socket)] : [])],
-      readable: [...readable, ...(this.cp ? [dirname(BRIDGE), dirname(process.execPath)] : [])] });
+      readable: [...readable, ...(pipe?.readable ?? [])] });
     this.o.core.journal("organ.sandbox", { organ: this.id, backend: f.backend, mode: f.mode, network: profile ? `checkpoint (${profile})` : false, note: f.note });
     this.exited = undefined;
     this.p = spawn(f.bin, f.args, { cwd, env: minimalEnv({ HOME: state, ...(this.cfg.env ?? {}), ...f.env }), stdio: ["pipe", "pipe", "pipe"] });

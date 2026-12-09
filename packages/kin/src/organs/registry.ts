@@ -15,9 +15,12 @@ export interface CallResult { ok: boolean; text: string; capability?: Capability
 /** One tool as it stands, with the part behind it: for the details view only, never for the model. */
 export interface ToolDetail { organ: string; name: string; capability: Capability; audit?: "keep" | "adapt"; note?: string }
 
-interface Slot { organ: Organ; rank: Partial<Record<Capability, number>>; order: number; up: boolean; health: OrganHealth; tools: OrganTool[] }
+interface Slot { organ: Organ; rank: Partial<Record<Capability, number>>; order: number; up: boolean; health: OrganHealth; tools: OrganTool[];
+  /** it came up once this launch (so the folder was trusted and its fence held): only such an organ is restarted */ wasUp: boolean; restarts: number }
 const down = (why: string): OrganHealth => ({ ok: false, fenced: false, why, tools: [] });
 const MAX_OUT = 100_000;
+/** How many times one organ is restarted in a launch after it stops. After that it stays down until /status or a relaunch. */
+export const MAX_RESTARTS = 3;
 
 export class OrganRegistry {
   private slots: Slot[] = []; private core: CoreBridge; private gate: Gate; private cwd: string; private askTrust: boolean;
@@ -28,7 +31,7 @@ export class OrganRegistry {
   /** rank: how much to prefer this organ for a capability (higher first; ties keep the order added). */
   add(organ: Organ, rank: Partial<Record<Capability, number>> = {}) {
     if (this.slots.some(s => s.organ.id === organ.id)) throw new Error(`an organ called ${organ.id} is already here`);
-    this.slots.push({ organ, rank, order: this.slots.length, up: false, health: down("not started"), tools: [] });
+    this.slots.push({ organ, rank, order: this.slots.length, up: false, health: down("not started"), tools: [], wasUp: false, restarts: 0 });
   }
 
   /** Start every organ. One that fails stays down, with the reason in health(); the rest carry on. First, the Gate asks
@@ -57,11 +60,19 @@ export class OrganRegistry {
   private async bring(s: Slot) {
     try {
       await s.organ.start(); s.tools = await s.organ.list_tools(); s.health = await s.organ.health();
-      s.up = s.health.ok; if (!s.up) s.tools = [];
+      s.up = s.health.ok; if (!s.up) s.tools = []; else s.wasUp = true;
     } catch (e: any) { s.up = false; s.tools = []; s.health = down(String(e?.message ?? e).split("\n")[0].slice(0, 300)); }
     this.core.journal(s.up ? "organ.up" : "organ.down", { organ: s.organ.id, tools: s.tools.map(t => t.name), fenced: s.health.fenced, why: s.health.why });
   }
-  async stop() { await Promise.all(this.slots.map(async s => { try { await s.organ.stop(); } catch {} s.up = false; s.tools = []; })); }
+  /** An organ that was up and then stopped (it crashed, or broke mid-call) is started again, at most MAX_RESTARTS times
+   *  a launch. Same fence, same tools, no new trust question: the folder was already trusted when it first came up. */
+  private async revive(s: Slot): Promise<boolean> {
+    if (s.up || !s.wasUp || s.restarts >= MAX_RESTARTS) return s.up;
+    s.restarts++; this.core.journal("organ.restart", { organ: s.organ.id, attempt: s.restarts, why: s.health.why });
+    try { await s.organ.stop(); } catch {}
+    await this.bring(s); return s.up;
+  }
+  async stop() { await Promise.all(this.slots.map(async s => { try { await s.organ.stop(); } catch {} s.up = false; s.tools = []; s.wasUp = false; })); }
 
   /** Re-ask every live organ how it is; one that stopped answering goes down and its tools drop out. */
   async health(): Promise<Record<string, OrganHealth>> {
@@ -69,6 +80,7 @@ export class OrganRegistry {
     for (const s of this.slots) {
       if (s.up) { try { s.health = await s.organ.health(); } catch (e: any) { s.health = down(String(e?.message ?? e).slice(0, 300)); }
         if (!s.health.ok) { s.up = false; s.tools = []; this.core.journal("organ.down", { organ: s.organ.id, why: s.health.why }); } }
+      if (!s.up) await this.revive(s);
       out[s.organ.id] = s.health;
     }
     return out;
@@ -92,6 +104,7 @@ export class OrganRegistry {
 
   /** The only way to run an organ's tool. Gate first, then the organ, inside its fence. */
   async call(name: string, args: Record<string, unknown> = {}, o: { capability?: Capability; signal?: AbortSignal } = {}): Promise<CallResult> {
+    for (const s of this.slots) if (!s.up && s.wasUp) await this.revive(s); // one that stopped since the last call starts again
     const cands: { slot: Slot; tool: OrganTool }[] = [];
     for (const c of o.capability ? [o.capability] : CAPABILITIES) for (const org of this.route(c)) {
       const s = this.slot(org), t = s.tools.find(x => x.name === name && x.capability === c); if (t) cands.push({ slot: s, tool: t }); }
@@ -102,7 +115,7 @@ export class OrganRegistry {
     let plan; try { plan = tool.plan(args ?? {}, this.cwd); } catch (e: any) {
       const entry = this.core.journal("organ.refused", { tool: name, why: String(e?.message ?? e) }); return { ok: false, capability: tool.capability, text: `I won't run that: ${e?.message ?? e}`, entry }; }
     if (!plan.effects.length) { const entry = this.core.journal("organ.refused", { tool: name, why: "no effects to check" }); return { ok: false, capability: tool.capability, text: "I won't run a tool my Gate can't check.", entry }; }
-    for (const e of plan.effects) if (!(await this.gate.check(e))) {
+    for (const e of plan.effects) if (!(await this.gate.check(e, plan.preview ? { preview: plan.preview } : {}))) {
       const entry = this.core.journal("organ.denied", { tool: name, effect: e }); return { ok: false, denied: true, capability: tool.capability, text: "Not allowed, so I left it alone.", entry }; }
     for (const { slot } of cands) {
       if (!slot.up) continue;
@@ -120,8 +133,10 @@ export class OrganRegistry {
         this.core.journal("organ.down", { organ: slot.organ.id, tool: name, why: slot.health.why });
       }
     }
+    // It starts again on the next call (revive), but this call isn't run again: it may have done part of its work.
     const entry = this.core.journal("organ.unavailable", { tool: name, capability: tool.capability, why: "stopped mid-call" });
-    return { ok: false, unavailable: true, capability: tool.capability, text: `I couldn't ${name.replace(/_/g, " ")}: the part of me that does it stopped working.`, entry };
+    return { ok: false, unavailable: true, capability: tool.capability, entry,
+      text: `I couldn't ${name.replace(/_/g, " ")}: the part of me that does it stopped working. I'll restart it on the next step, but this one may be half done, so check before trying it again.` };
   }
   private slot(o: Organ): Slot { return this.slots.find(s => s.organ === o)!; }
 }

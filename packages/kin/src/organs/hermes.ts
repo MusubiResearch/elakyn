@@ -7,17 +7,29 @@
 // her Gate. Every terminal command is an exec effect, so the Gate sees all of them, not only the ones Hermes's own
 // scanner flags (its hardline blocklist still runs inside the host, as a second line).
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CoreBridge, Effect } from "../core.ts";
 import { FenceError, fenceFirst } from "../fence.ts";
-import { minimalEnv, resolveBin } from "../safety.ts";
+import { clean, minimalEnv, resolveBin } from "../safety.ts";
 import { detect, harnessState, modeFrom, wrap, type SandboxMode, type Wrapped } from "../sandbox.ts";
 import type { CallPlan, Capability, Organ, OrganHealth, OrganTool, ToolOutput } from "./organ.ts";
 import type { WebAccess } from "./web.ts";
+import { HERMES_HOST_SOURCE } from "./hermes_host.embed.ts";
 
 export const HERMES_HOST = fileURLToPath(new URL("../../organs/hermes_host.py", import.meta.url));
+/** The host script to start. From source it's organs/hermes_host.py. A release binary has no .py on disk, so it writes
+ *  the copy it carries to its own folder (owner-only, outside ~/.elakyn, which the fence hides) and uses that. The fence
+ *  can only read that folder, and the copy is rewritten before each start whenever it differs. */
+export function hermesHost(script = HERMES_HOST, dir?: string): string {
+  if (existsSync(script)) return script;
+  dir ??= harnessState("elakyn-organ-host")[0]; const p = join(dir, "hermes_host.py");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  let cur: string | undefined; try { cur = readFileSync(p, "utf8"); } catch {}
+  if (cur !== HERMES_HOST_SOURCE) { writeFileSync(p + ".tmp", HERMES_HOST_SOURCE, { mode: 0o600 }); renameSync(p + ".tmp", p); }
+  return p;
+}
 
 // ---- Kin's side of each kept tool: its capability, and the effects her Gate checks before it runs.
 const str = (v: unknown, what: string) => { if (typeof v !== "string" || !v.trim()) throw new Error(`${what} is missing`); return v; };
@@ -27,11 +39,23 @@ const abs = (p: string, cwd: string) => resolve(cwd, p.startsWith("~") ? p.repla
 type Spec = { capability: Capability; audit: "keep" | "adapt"; note?: string; plan(a: Record<string, unknown>, cwd: string): CallPlan };
 const pathTool = (cap: Capability, t: "read" | "write", key = "path", dflt?: string): Spec => ({ capability: cap, audit: "keep", plan(a, cwd) {
   const p = abs(a[key] === undefined && dflt !== undefined ? dflt : str(a[key], key), cwd); return { args: { ...a, [key]: p }, effects: [{ t, path: p }] }; } });
+// The change an edit would make, for the approval card. Only for text files under PREVIEW_MAX; a file that can't be read
+// counts as new. Display only: the Gate checks the write effect, and the organ applies the real edit.
+const PREVIEW_MAX = 256 * 1024;
+const current = (p: string) => { try { const b = readFileSync(p); return b.length > PREVIEW_MAX || b.includes(0) ? undefined : b.toString("utf8"); } catch { return ""; } };
+const withPreview = (spec: Spec, after: (a: Record<string, unknown>, before: string) => string | undefined): Spec => ({ ...spec, plan(a, cwd) {
+  const plan = spec.plan(a, cwd), path = plan.args.path as string, before = current(path);
+  if (before === undefined) return plan;
+  const next = after(plan.args, before);
+  return next === undefined || next.length > PREVIEW_MAX ? plan : { ...plan, preview: { path, before: clean(before), after: clean(next) } };
+} });
 export const HERMES_TOOLS: Record<string, Spec> = {
   read_file: pathTool("search", "read"),
   search_files: pathTool("search", "read", "path", "."),
-  write_file: pathTool("edit", "write"),
-  patch: pathTool("edit", "write"),
+  write_file: withPreview(pathTool("edit", "write"), a => typeof a.content === "string" ? a.content : undefined),
+  patch: withPreview(pathTool("edit", "write"), (a, before) => {
+    if (typeof a.old_string !== "string" || typeof a.new_string !== "string" || !a.old_string || !before.includes(a.old_string)) return undefined;
+    return a.replace_all === true ? before.split(a.old_string).join(a.new_string) : before.replace(a.old_string, () => a.new_string as string); }),
   terminal: { capability: "shell", audit: "adapt", note: "every command asks the Gate; background, pty and notify are removed; timeout capped at 600 s", plan(a, cwd) {
     const cmd = str(a.command, "command"); const effects: Effect[] = [{ t: "exec", cmd }];
     const args: Record<string, unknown> = { command: cmd };
@@ -70,6 +94,8 @@ export interface HermesOrganOptions {
   hermesSrc?: string;
   tools?: string[];
   sandbox?: { mode?: SandboxMode; network?: boolean; unsafe?: boolean };
+  /** The host script (tests). Default organs/hermes_host.py, or the copy a release binary carries. */
+  hostScript?: string;
   /** Where the organ keeps its own state (HERMES_HOME). Never the user's ~/.hermes. */
   state?: string;
   startTimeoutMs?: number; callTimeoutMs?: number;
@@ -93,7 +119,7 @@ export class HermesOrgan implements Organ {
     if (this.p) return;
     const cwd = this.o.cwd, web = this.o.web;
     const wanted = [...new Set([...(this.o.tools ?? HERMES_DEFAULT_TOOLS), ...(web ? web.tools() : [])])].filter(t => t in HERMES_TOOLS && (!t.startsWith("web_") || web?.tools().includes(t as any)));
-    if (!existsSync(HERMES_HOST)) throw new Error("the Hermes organ host is missing from this install");
+    const host = hermesHost(this.o.hostScript);
     const py = this.o.python ?? findHermesPython(cwd);
     // the interpreter must not live in (or be swappable from) the project; keep the venv path itself, since a venv's
     // python is a symlink and running its target would lose the venv
@@ -106,9 +132,9 @@ export class HermesOrgan implements Organ {
     const state = this.o.state ?? harnessState("elakyn-hermes-organ")[0];
     mkdirSync(state, { recursive: true, mode: 0o700 });
     const venv = dirname(dirname(resolve(pyAbs))), real = dirname(dirname(resolveBin(pyAbs, cwd)));
-    const readable = [venv, real, dirname(HERMES_HOST), ...(this.o.hermesSrc ? [this.o.hermesSrc] : [])];
+    const readable = [venv, real, dirname(host), ...(this.o.hermesSrc ? [this.o.hermesSrc] : [])];
     // network is off unless asked for: files and the shell need none, and web tools go through Kin's relay (organs/web.ts)
-    const f = this.fence = wrap(pyAbs, ["-I", "-B", HERMES_HOST], // -I: no PYTHON* variables, no user site, no project folder on sys.path
+    const f = this.fence = wrap(pyAbs, ["-I", "-B", host], // -I: no PYTHON* variables, no user site, no project folder on sys.path
       { mode, workspace: cwd, network: sb.network ?? false, state: [state], readable });
     this.o.core.journal("organ.sandbox", { organ: this.id, backend: f.backend, mode: f.mode, network: sb.network ?? false, note: f.note });
     const env = minimalEnv({ HERMES_HOME: state, TERMINAL_ENV: "local", TERMINAL_CWD: cwd, ELAKYN_ORGAN_TOOLS: wanted.join(","),

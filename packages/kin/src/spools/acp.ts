@@ -9,6 +9,7 @@ import { clean, minimalEnv, redactSecrets, resolveBin } from "../safety.ts";
 import type { Gate } from "../gate.ts";
 import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
+import { pipeCommand } from "../organs/pipes.ts";
 import { detect, wrap, type SandboxMode, type Wrapped } from "../sandbox.ts";
 import { FenceError, fenceFirst } from "../fence.ts";
 import type { Brief, Spool, SpoolResult } from "../spool.ts";
@@ -50,9 +51,10 @@ export class AcpSpool implements Spool {
     if (!verdict.ok) { this.o.core.journal("spool.refused", { spool: this.id, mode: sb.mode ?? "workspace", why: verdict.why }); throw new FenceError(verdict); }
     // with a checkpoint: no network in the sandbox; bridge.ts inside it carries the helper's proxy to Kin's socket
     const cp = sb.checkpoint, bridge = fileURLToPath(new URL("../bridge.ts", import.meta.url));
-    const [runBin, runArgs] = cp ? [process.execPath, ["--experimental-strip-types", "--no-warnings", bridge, cp.socket, String(cp.port ?? 18_118), "--", bin, ...(this.o.args ?? ["acp"])]] : [bin, this.o.args ?? ["acp"]];
+    const pipe = cp ? pipeCommand("bridge", bridge, [cp.socket, String(cp.port ?? 18_118), "--", bin, ...(this.o.args ?? ["acp"])]) : undefined;
+    const [runBin, runArgs] = pipe ? [pipe.bin, pipe.args] : [bin, this.o.args ?? ["acp"]];
     const f = this.fence = wrap(runBin, runArgs, { mode: sb.mode ?? "workspace", workspace: this.o.cwd, network: cp ? false : sb.network,
-      state: [...(sb.state ?? []), ...(cp ? [dirname(cp.socket)] : [])], readable: [...(sb.readable ?? []), ...(cp ? [dirname(bridge), dirname(bin)] : [])] });
+      state: [...(sb.state ?? []), ...(cp ? [dirname(cp.socket)] : [])], readable: [...(sb.readable ?? []), ...(pipe ? [...pipe.readable, dirname(bin)] : [])] });
     this.o.core.journal("spool.sandbox", { spool: this.id, backend: f.backend, mode: f.mode, network: sb.checkpoint ? "checkpoint" : sb.network !== false, note: f.note });
     this.emit({ t: "sandbox", backend: f.backend, mode: f.mode, note: f.note });
     this.p = spawn(f.bin, f.args, { cwd: this.o.cwd, env: minimalEnv({ ...this.o.env, ...f.env }), stdio: ["pipe", "pipe", "pipe"] });

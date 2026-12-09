@@ -39,7 +39,10 @@ for t in $TARGETS; do
     got="$("$stage/elakyn" --version)"; [ "$got" = "elakyn $VERSION" ] || { echo "build-release: $t --version said: $got" >&2; exit 1; }
     "$stage/elakyn" help >/dev/null
     ELAKYN_HOME="$(mktemp -d)" "$stage/elakyn" doctor --json --no-escape-test >/dev/null || true   # exits 1 where there's no sandbox; it must still run
-    ran=" · ran --version, help, doctor"
+    # the relay and bridge Kin starts inside a fence come from the binary itself (there are no .ts files beside it)
+    for k in __relay __bridge; do rc=0; "$stage/elakyn" "$k" >/dev/null 2>&1 || rc=$?
+      [ "$rc" = 2 ] || { echo "build-release: $t: elakyn $k answered $rc, not its usage (2)" >&2; exit 1; }; done
+    ran=" · ran --version, help, doctor, __relay, __bridge"
   else ran=" · not run here (cross-compiled)"; fi
   tar --version 2>/dev/null | grep -q GNU && own=(--owner=0 --group=0 --numeric-owner) || own=()
   tar ${own[@]+"${own[@]}"} -cf - -C "$stage" elakyn THIRD_PARTY | gzip -9n > "dist/elakyn-$t.tar.gz"

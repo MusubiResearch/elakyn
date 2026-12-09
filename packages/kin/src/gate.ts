@@ -4,7 +4,8 @@ import { existsSync, readFileSync, realpathSync, writeFileSync, renameSync } fro
 import { grantKey } from "./safety.ts";
 import type { TrustStore } from "./trust.ts";
 export type Answer = "once" | "always" | "deny";
-export interface Asker { ask(effect: Effect, why: string): Promise<Answer> }
+/** extra.preview: the change a file edit would make, for the card to show. It's display only and never journaled. */
+export interface Asker { ask(effect: Effect, why: string, extra?: { preview?: { path: string; before: string; after: string } }): Promise<Answer> }
 
 // What an "always" remembers. undefined = this effect can only ever be allowed once:
 // spending, any command with shell syntax (; && | $( ) …), dangerous commands (rm, curl, sudo, bash -c, git push…),
@@ -36,14 +37,14 @@ export class Gate {
     writeFileSync(this.file + ".tmp", JSON.stringify([...this.all]), { mode: 0o600 }); renameSync(this.file + ".tmp", this.file);
   }
   /** Resolves true if the effect may run. Every decision is journaled. */
-  async check(e: Effect, opts: { quiet?: boolean } = {}): Promise<boolean> {
+  async check(e: Effect, opts: { quiet?: boolean; preview?: { path: string; before: string; after: string } } = {}): Promise<boolean> {
     if (e.t === "trust") return this.checkFolder(e, opts);
     const d = this.core.decide(e), key = scope(e);
     if (d.d === "allow") { this.core.journal("gate.allow", { e }); return true; }
     if (d.d === "deny") { this.core.journal("gate.deny", { e, why: d.why }); return false; }
     if (key && this.grants.has(key)) { this.core.journal("gate.granted", { e, key }); return true; }
     if (opts.quiet) { this.core.journal("gate.skipped", { e, why: "idle work never interrupts you" }); return false; }
-    const a = await this.asker.ask(e, d.why);
+    const a = await this.asker.ask(e, d.why, opts.preview && e.t === "write" && opts.preview.path === e.path ? { preview: opts.preview } : undefined);
     this.core.journal("gate.asked", { e, why: d.why, answer: a });
     if (a === "always") { if (key) { this.grants.add(key); this.persist(); } else this.core.journal("gate.once-only", { e, why: "this can't be remembered safely, so it was allowed once" }); }
     return a !== "deny";
