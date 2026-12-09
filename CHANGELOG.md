@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.12.1 (2026-12-08)
+
+- **Hermes tools work from the prebuilt binary.** A binary installed with `install.sh` had no `hermes_host.py`, `relay.ts` or `bridge.ts` beside it, so Hermes tools, OpenCode, MCP servers with a checkpoint and checkpointed helpers couldn't start. The Hermes host now travels inside the binary (written owner-only to its own folder when it starts), and the binary runs the relay and bridge itself as `elakyn __relay` and `elakyn __bridge`.
+- **A tool part that stops starts again.** If an organ was running and then stops, Kin restarts it on the next step, up to three times a launch. The step that broke isn't run again, and she says it may be half done.
+- **Edit approvals show the change.** The approval card for writing or patching a file shows the diff. It's only shown: the Gate still decides on the write, and the diff isn't journaled.
+- **Kin remembers what her tools did last turn.** What she read, ran and changed is kept for the next turn (capped, and marked as data, not instructions). The saved thread still keeps only her words.
+- CI runs the Rust crate's tests and the Seatbelt escape tests on a real Mac.
+
 ## 0.12.0 (2026-12-08)
 
 - **One memory.** Kin, her organs and her helpers keep notes in the same store, and each note says where it came from. Notes already on disk, and lessons already in the pool, are brought into that store the first time she wakes. A Kin note is tagged kin. A pool lesson is tagged pool. An order in an old lesson is still held back. A helper's report, a short web answer and a lesson from the pool are kept there. Text that tries to give her orders is held back. A change to her own rules is kept as a proposal until you accept it, and accepting it only keeps the note.

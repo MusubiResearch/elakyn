@@ -65,7 +65,7 @@ export class AcpSpool implements Spool {
     this.p.stdin.on("error", () => {}); // a harness that dies mid-write must not crash Kin
     this.p.on("error", e => { for (const w of this.waiting.values()) w.reject(e); this.waiting.clear(); });
     const init = await this.call("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-      clientInfo: { name: "elakyn", title: "Elakyn", version: "0.12.0" } });
+      clientInfo: { name: "elakyn", title: "Elakyn", version: "0.12.1" } });
     this.version = init?.agentInfo?.version ?? "?";
     const s = await this.call("session/new", { cwd: this.o.cwd, mcpServers: [] });
     this.sessionId = s.sessionId;
