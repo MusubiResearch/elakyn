@@ -10,7 +10,10 @@ export const CAPABILITIES: Capability[] = ["edit", "search", "shell", "web", "me
 
 /** What Kin will do before a call: the arguments it actually sends (paths made absolute, risky ones dropped) and the
  *  effects her Gate must allow. A plan with no effects is refused: every call has to pass the Gate. */
-export interface CallPlan { args: Record<string, unknown>; effects: Effect[] }
+/** preview: what a file edit would change, shown on the approval card so you see the exact change you're allowing. It is
+ *  only shown, never journaled, and never decides anything: the Gate still checks the write effect itself. */
+export interface CallPlan { args: Record<string, unknown>; effects: Effect[]; preview?: EditPreview }
+export interface EditPreview { path: string; before: string; after: string }
 
 export interface OrganTool {
   name: string;

@@ -2,7 +2,7 @@
 import assert from "node:assert";
 import { DevCore, type Effect } from "../src/core.ts";
 import { Gate, type Answer } from "../src/gate.ts";
-import { OrganRegistry } from "../src/organs/registry.ts";
+import { OrganRegistry, MAX_RESTARTS } from "../src/organs/registry.ts";
 import { CAPABILITIES, type Capability, type Organ, type OrganHealth, type OrganTool, type ToolOutput } from "../src/organs/organ.ts";
 import { HERMES_TOOLS, HERMES_DEFAULT_TOOLS, HermesOrgan, findHermesPython } from "../src/organs/hermes.ts";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path";
@@ -90,8 +90,16 @@ answers.push("once");
 b.throwOnCall = true;
 { const r = await reg.call("read_file", { path: "/ws/x" }); assert.ok(r.ok); assert.equal(a.calls.at(-1)!.name, "read_file", "fell back to the other organ"); }
 assert.deepEqual(reg.route("search").map(o => o.id), ["alpha"]); assert.deepEqual(reg.tools("shell"), [], "the broken organ's tools dropped out");
-{ const r = await reg.call("run", { cmd: "ls" }); assert.equal(r.unavailable, true); }
-// an organ that stops answering health goes down too
+// the next call restarts it (it was up before), but this call isn't run again by the restart; it breaks again here
+answers.push(...Array(10).fill("once"));
+{ const n = core.read().filter(e => e.kind === "organ.restart").length;
+  const r = await reg.call("run", { cmd: "ls" }); assert.equal(r.unavailable, true); assert.match(r.text, /half done/);
+  assert.equal(core.read().filter(e => e.kind === "organ.restart").length, n + 1, "restarted once"); }
+// restarts stop after MAX_RESTARTS in a launch: it stays down
+for (let i = 0; i < MAX_RESTARTS + 2; i++) await reg.call("run", { cmd: "ls" });
+answers.length = 0;
+assert.equal(core.read().filter(e => e.kind === "organ.restart" && (e.body as any).organ === "beta").length, MAX_RESTARTS, "at most MAX_RESTARTS restarts");
+// an organ that stops answering health goes down too (and its restart finds it still not answering)
 a.alive = false; await reg.health(); assert.deepEqual(reg.tools(), []); assert.equal(reg.weaker().length, 3);
 
 // ---- the Hermes organ itself: missing Python means down with a reason, never a crash

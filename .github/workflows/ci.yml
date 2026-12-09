@@ -35,3 +35,23 @@ jobs:
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun test
         working-directory: packages/tui
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ inputs.ref || github.sha }}", persist-credentials: false }
+      # the runner's own Rust; no third-party action
+      - run: cargo test
+        working-directory: crates/elakyn-core
+  # Seatbelt on a real Mac: the fence and sandbox tests run their escape checks under sandbox-exec
+  kin-macos:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ inputs.ref || github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: node --experimental-strip-types test/sandbox.ts && node --experimental-strip-types test/fence.ts && node --experimental-strip-types --no-warnings test/leftovers.ts
+        working-directory: packages/kin

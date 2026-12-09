@@ -37,7 +37,7 @@ const project = (() => { try { return realpathSync(process.cwd()); } catch { ret
 // folder trust is the Gate's too: before her tools start in a folder you haven't trusted, the card asks once
 const trustAsk = (e: { dir: string }, why: string) => { const q = trustQuestion(e.dir, why, sandboxMode, detectSandbox().backend); return app.ask(q.what, q.why, { mark: q.mark }); };
 const trust = new TrustStore(defaultHome()); // "always" answers live in Kin's own ~/.elakyn/trusted.json, never in an organ's state
-const gate = new Gate(core, { ask: (e, why) => e.t === "trust" ? trustAsk(e, why) : app.ask(plain(e), `I'd like to ${plain(e)}. ${reason(why)}`) }, join(defaultHome(), "grants.json"), { project, trust }); // grants stay with this project
+const gate = new Gate(core, { ask: (e, why, x) => e.t === "trust" ? trustAsk(e, why) : app.ask(plain(e), `I'd like to ${plain(e)}. ${reason(why)}`, x?.preview ? { diff: { path: x.preview.path, patch: { before: x.preview.before, after: x.preview.after } } } : {}) }, join(defaultHome(), "grants.json"), { project, trust }); // grants stay with this project
 // the OS fence her tools run in: workspace (default), read-only, strict, or off. Env wins for one launch; /sandbox saves it.
 let sandboxMode: SandboxMode = (() => { try { return modeFrom(process.env.ELAKYN_SANDBOX ?? prefs.sandbox); } catch { return "workspace"; } })();
 const saveSandbox = (m: SandboxMode) => { try { mkdirSync(defaultHome(), { recursive: true }); prefs = { ...prefs, sandbox: m }; writeFileSync(prefsPath, JSON.stringify(prefs, null, 2)); } catch {} };
@@ -145,9 +145,11 @@ async function converse(thread: string, said: string, mentions: string[] = []): 
   try {
     if (!body.registry && !body.why) { app.busy("getting my tools ready", thread); await body.start(); showAbilities(); }
     if (body.why && !toldWeaker) { toldWeaker = true; app.say("note", `I'll answer without tools: ${body.plain} /status shows what's working.`, thread); }
-    if (body.ready) reply = await kinTurn({ app, thread, loop, registry: body.registry!, history, signal: stop.signal, said, routeJob: text => body.routeJob(text, stop.signal) });
+    let notes = "";
+    if (body.ready) reply = await kinTurn({ app, thread, loop, registry: body.registry!, history, signal: stop.signal, said, routeJob: text => body.routeJob(text, stop.signal), keep: n => { notes = n; } });
     else { const out = app.say("kin", "", thread); try { reply = await loop.stream(history, t => { app.busy("writing", thread); out.append(t); }, stop.signal); } finally { out.done(); } }
-    history.push({ role: "assistant", content: reply }); record(thread, { role: "assistant", content: reply }); last = { prompt: said, output: reply };
+    // the model's history keeps what her tools did (so the next turn needn't ask again); the saved thread keeps her words
+    history.push({ role: "assistant", content: notes ? `${reply}\n\n${notes}` : reply }); record(thread, { role: "assistant", content: reply }); last = { prompt: said, output: reply };
   } catch (e: any) { if (!stop.signal.aborted) app.say("kin", `I couldn't reach the model (${e.message ?? e}). Set **ELAKYN_BASE_URL** and try again.`, thread).done(); }
   finally { stoppers.delete(thread); app.busy(undefined, thread); refresh(); showAbilities(); }
   return reply;
