@@ -37,10 +37,11 @@ MARK="# added by the elakyn installer"
 # The release key. SHASUMS256.txt is signed with it (minisign, prehashed), and that signature is checked before any
 # checksum in the file is trusted. Empty means signing isn't switched on yet. SIGNED_SINCE is the first signed version:
 # asking for an older one by number installs it on its checksum alone, and says so.
-SIGN_PUBKEY=""
-SIGNED_SINCE=""
-# a test release (ELAKYN_RELEASE_URL) may bring its own key; the real download path never takes one from the environment
-if [ -n "$URL_OVERRIDE" ] && [ -n "${ELAKYN_TEST_PUBKEY:-}" ]; then SIGN_PUBKEY="$ELAKYN_TEST_PUBKEY"; SIGNED_SINCE="${ELAKYN_TEST_SIGNED_SINCE:-0.0.0}"; fi
+SIGN_PUBKEY="RWSXssyZM+v/rlBW/8xHTJ13ZRuQTGDhjO8VBhHALb7bGzhzNhZ+mCU+"
+SIGNED_SINCE="0.12.2"
+# a release from somewhere you chose (ELAKYN_RELEASE_URL, a local build) isn't signed by the release key: it may bring
+# its own test key, or is checked on its checksums alone. The real GitHub download never takes a key from the environment.
+if [ -n "$URL_OVERRIDE" ]; then SIGN_PUBKEY="${ELAKYN_TEST_PUBKEY:-}"; SIGNED_SINCE="${ELAKYN_TEST_SIGNED_SINCE:-0.0.0}"; fi
 
 REQ="${ELAKYN_VERSION:-}"; CHANNEL="${ELAKYN_CHANNEL:-}"; MODIFY_PATH=1; INTERACTIVE=1; FROM_SOURCE=0; MODE=install
 
