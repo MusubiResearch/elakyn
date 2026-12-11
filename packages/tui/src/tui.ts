@@ -183,7 +183,7 @@ function rewindCmd(arg: string, thread: string) {
   if (stoppers.has(thread) || goalRunning.has(thread)) { app.say("note", "I'm still working in this thread. Stop me first, then rewind.", thread); return; }
   const id = sessionOf.get(thread), turns = id ? rewind.turns(id) : [];
   const show = (r: { written: string[]; removed: string[] }) => [r.written.length && `${r.written.length} file${r.written.length > 1 ? "s" : ""} restored`, r.removed.length && `${r.removed.length} removed`].filter(Boolean).join(", ") || "no files changed";
-  const reload = () => { const s = sessions.load(id!)!; histories.set(thread, [...s.messages]); app.reload(thread, s.messages, s.title); };
+  const reload = () => { const s = sessions.load(id!)!; histories.set(thread, [...s.messages]); app.reload(thread, s.messages, s.turns ? s.title : undefined); };
   if (!id || !turns.length) { app.say("note", rewind.off ? `Rewind is off here: ${rewind.off}.` : "Nothing to rewind yet. I take a snapshot before each turn once my tools are on.", thread); return; }
   if (arg === "undo") {
     const r = rewind.undo(id); if (!r.ok) { app.say("note", `Can't undo: ${r.why}.`, thread); return; }

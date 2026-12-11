@@ -277,10 +277,12 @@ export class App {
     finally { motion.on = was; } if (title) this.titles.set(thread, title); this.unread.delete(thread); this.thread(thread);
   }
 
-  /** Show a thread again from scratch with these messages (after /rewind). */
+  /** Show a thread again from scratch with these messages (after /rewind). The header follows the restored talk: its
+   *  title, or the thread's name when no turn is left (title undefined). */
   reload(thread: string, messages: { role: string; content: string }[], title?: string) {
     const f = this.feeds.get(thread); if (f) for (const c of [...f.getChildren()]) { f.remove(c as any); (c as any).destroyRecursively?.(); }
-    this.restore(thread, messages, title);
+    if (!title) this.titles.delete(thread);
+    this.restore(thread, messages, title); this.paintThreads(); this.paintDash();
   }
 
   // ---------- messages ----------

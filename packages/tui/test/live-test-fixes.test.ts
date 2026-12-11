@@ -55,3 +55,15 @@ test("the agent view of one that never ran says it's ready, not idle-and-green",
   app.setAgents([{ id: "opencode", name: "OpenCode", state: "up" }]); app.openAgent("opencode"); await t.flush();
   expect(t.captureCharFrame()).toContain("ready, hasn't run yet"); app.stop(); await t.dispose();
 });
+
+test("after /rewind the header shows the restored state, not the rewound turn", async () => {
+  const t = await createTestRenderer({ width: 120, height: 30 }); const app = new App(t.renderer, { onSubmit: () => {} });
+  app.say("you", "The test in this project fails"); app.setTitle(app.current, "The test in this project fails"); await tick(600); await t.flush(); // let the bubble's fade finish
+  const head = () => t.captureCharFrame().split("\n").slice(0, 3).join("\n");
+  expect(head()).toContain("The test in this project fails");
+  app.reload(app.current, [], undefined); await t.flush(); // /rewind 1: no turn left
+  expect(head()).not.toContain("The test in this project fails"); expect(head()).toContain(app.current);
+  app.reload(app.current, [{ role: "user", content: "first" }, { role: "assistant", content: "ok" }], "first"); await t.flush();
+  expect(head()).toContain("first");
+  app.stop(); await t.dispose();
+});
