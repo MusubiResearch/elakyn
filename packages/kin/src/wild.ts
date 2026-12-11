@@ -154,7 +154,7 @@ export async function runLeveled(o: { project: string; root: string; job: string
   work: (scratch: string, gate: ArenaGate, signal: AbortSignal, ctx: { note?: string; checkpoint?: { socket: string } }) => Promise<{ output: string }>; gate: Gate; core: CoreBridge;
   profiles?: string; remote?: string; backend?: Backend; sandboxOff?: boolean; override?: boolean;
   /** The helper's network through Kin's checkpoint: its profile, the model's base URL, extra allowed hosts, where the Watcher logs. */
-  net?: { profile: NetProfile; modelBase: string; allow?: string[]; home: string }; tier?: Tier; reloops?: number; facts?: string[];
+  net?: { profile: NetProfile; modelBase: string; allow?: string[]; home: string; /** Kin's key relay ("127.0.0.1:<port>"), let through as the model */ via?: string }; tier?: Tier; reloops?: number; facts?: string[];
   /** The shared pool: lessons recalled into the first note, and what this run taught written back. `approach` is how the helper went about it, kept if it passes. */
   pool?: Pool; approach?: string }): Promise<WildRun> {
   const caps: Caps = { ...DEFAULT_CAPS, ...o.caps }, empty = { changes: [], alarms: [], trips: [], flags: [] };
@@ -170,7 +170,7 @@ export async function runLeveled(o: { project: string; root: string; job: string
   const scratch = makeScratch(o.project, o.root, `${o.level}-${o.model}`), ag = new ArenaGate({ scratch, level: o.level, caps, gate: o.gate, core: o.core, checkpoint: !!o.net });
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(new Error("time limit")), caps.minutes * 60_000);
   let output = "", timedOut = false, err: string | undefined;
-  const cp = o.net ? await openCheckpoint({ home: o.net.home, job: o.job, profile: o.net.profile, model: [modelHost(o.net.modelBase)], allow: o.net.allow }) : undefined;
+  const cp = o.net ? await openCheckpoint({ home: o.net.home, job: o.job, profile: o.net.profile, model: [modelHost(o.net.modelBase), ...(o.net.via ? [o.net.via] : [])], allow: o.net.allow }) : undefined;
   const debriefs: string[] = []; let findings: Finding[] = [], seen = 0, passed: boolean | undefined, checkOut = "", checked = false, tips: Lesson[] = [];
   const timeout = new Promise<string>((_, rej) => ctl.signal.addEventListener("abort", () => rej(new Error("time limit")), { once: true }));
   try {

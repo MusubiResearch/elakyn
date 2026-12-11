@@ -26,6 +26,7 @@ import { asData, runLeveled, type ArenaGate, type Level, type WildRun } from "..
 import type { NetProfile } from "../checkpoint.ts";
 import type { Pool } from "../pool.ts";
 import { remember } from "../memory.ts";
+import { keyRelay, type KeyRelay, type KeySource, type Lease } from "../auth/keyrelay.ts";
 
 /** Starts one helper on one part, in its scratch copy, and returns what it said. ctx.note is Kin's note (pool tips,
  *  a debrief or a redirect); ctx.checkpoint is the socket its network goes through. */
@@ -40,6 +41,9 @@ export interface HelpersOptions {
   run: HelperRunner;
   /** The base URL a model's requests go to (for the checkpoint's model host). */
   baseOf: (ref: string) => string;
+  /** Kin's key relay ("127.0.0.1:<port>", started on first use): helpers reach a keyed model through it, so the
+   *  checkpoint lets exactly that host and port through as their model. */
+  relayAt?: () => Promise<string | undefined>;
   /** Highest level you allow Kin to ask for (default trusted). Wild still asks you per job. */
   maxLevel?: Level; backend?: "bwrap" | "seatbelt" | "none";
 }
@@ -88,11 +92,11 @@ export class HelpersOrgan implements Organ {
     this.o.core.journal("helpers.plan", { job: job.slice(0, 200), parts: plan.map(a => ({ helper: a.helper, model: a.model, why: a.why })) });
     if (!helpers.length) { const text = `No helper fits this job (${mine[0]?.why ?? "none available"}). Do it yourself with your own tools, one step at a time.`;
       return { ok: true, text, summary: "no helper fits" }; }
-    const root = join(this.o.home, "shuttle");
+    const root = join(this.o.home, "shuttle"), via = await this.o.relayAt?.();
     const runs = await Promise.all(helpers.map(async a => {
       const r: WildRun = await runLeveled({ project: this.o.cwd, root, job: a.job, model: a.model, level, check, gate: this.o.gate, core: this.o.core,
         profiles: join(this.o.home, "levels.json"), backend: this.o.backend, tier: a.coach, reloops: 1, pool: this.o.pool,
-        net: { profile: network, modelBase: this.o.baseOf(a.model), home: this.o.home },
+        net: { profile: network, modelBase: this.o.baseOf(a.model), home: this.o.home, via },
         work: (scratch, gate, sig, ctx) => this.o.run(a, scratch, { ...ctx, level, gate }, sig) });
       return { a, r };
     }));
@@ -144,16 +148,22 @@ export async function routeChatJob(o: { organ: HelpersOrgan; gate: Gate; text: s
 /** Is a helper binary on PATH? (Never inside the project: resolveBin refuses that.) `env` is the PATH to look at, so a check can ignore whatever else is installed. */
 export const helperInstalled = (bin: string, cwd: string, env: NodeJS.ProcessEnv = process.env) => { try { resolveBin(bin, cwd, env); return true; } catch { return false; } };
 
-export function hermesRunner(o: { core: CoreBridge; home: string; route: (ref: string) => Route; sandboxMode: () => SandboxMode; unsafe?: boolean }): HelperRunner {
+export function hermesRunner(o: { core: CoreBridge; home: string; route: (ref: string) => Route; sandboxMode: () => SandboxMode; unsafe?: boolean;
+  /** Kin's key relay and where Hermes's key comes from (its active account, else Kin's login for the provider). A keyed
+   *  model is reached only through the relay: Hermes gets a local address and a placeholder, never the key. */
+  relay?: KeyRelay; keySource?: (agent: string, provider: string) => KeySource }): HelperRunner {
   return async (a, scratch, ctx, signal) => {
     if (a.helper !== "hermes") throw new Error(`${a.helper} isn't wired as a helper yet`);
-    const h = hermesHelper({ route: o.route(a.model), home: mkdtempSync(join(o.home, "helper-")), cwd: scratch, core: o.core, gate: ctx.gate,
+    const route = o.route(a.model); let lease: Lease | undefined;
+    if (route.key) { const relay = o.relay ?? keyRelay(); await relay.start(); const host = new URL(route.base).host.toLowerCase(), fallback = route.key;
+      lease = relay.lease({ agent: "hermes", provider: route.provider, base: route.base, key: o.keySource?.("hermes", route.provider) ?? (() => ({ key: fallback, host, account: "system" })) }); }
+    const h = hermesHelper({ route, lease, home: mkdtempSync(join(o.home, "helper-")), cwd: scratch, core: o.core, gate: ctx.gate,
       sandboxMode: o.sandboxMode(), unsafe: o.unsafe, level: ctx.level, checkpoint: ctx.checkpoint ? { socket: ctx.checkpoint.socket } : undefined });
     const stop = () => { void h.sleep(); }; signal.addEventListener("abort", stop, { once: true });
     try {
       await h.start();
       await h.brief({ mission: "helper", thread: a.job.slice(0, 40), goal: a.job, context: [helperBrief(a.coach), ctx.note].filter(Boolean).join("\n\n") });
       let out = ""; for await (const t of h.run()) out += t; return { output: out };
-    } finally { signal.removeEventListener("abort", stop); await h.sleep(); }
+    } finally { signal.removeEventListener("abort", stop); await h.sleep(); lease?.close(); }
   };
 }

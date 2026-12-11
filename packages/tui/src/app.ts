@@ -38,6 +38,8 @@ export interface Handlers {
   sessions?(): SessionRow[]; onResume?(id: string): void;
   /** A thread was pinned or unpinned (main saves pins per folder). */
   onPin?(thread: string, on: boolean): void;
+  /** /accounts: switch an agent to an account ("system" for its own login), or add one (the caller asks for the key hidden). */
+  onAccountUse?(agent: string, account: string): void; onAccountAdd?(agent: string): void;
 }
 export interface Command { name: string; hint: string; run(): void | Promise<void> }
 export interface Reply { append(t: string): void; set(t: string): void; done(): void; readonly stopped: boolean }
@@ -51,7 +53,10 @@ export type DiffInput = string | { before: string; after: string };
 /** One coding agent Kin drives (Hermes Agent, OpenCode; never an MCP or language server) as the sidebar lists it. up: its tools
  *  are live; down: it was tried and isn't answering; missing: not installed here; off: turned off for this launch.
  *  Whether it is working right now comes from its steps (agentStep), never from this row. */
-export interface AgentRow { id: string; name: string; state: "up" | "down" | "missing" | "off"; why?: string; fence?: string }
+export interface AgentRow { id: string; name: string; state: "up" | "down" | "missing" | "off"; why?: string; fence?: string; /** its active account's name, when one is picked (not System default) */ account?: string }
+/** What /accounts shows: each agent, its System default and named accounts (masked key, provider, the host it's bound
+ *  to), which one is active, and how a key reaches it. Never a key. */
+export interface AccountsView { store: string; agents: { id: string; name: string; system: string; route: string; active: string; accounts: { name: string; provider: string; hint: string; host: string }[] }[] }
 export type AgentState = "working" | "idle" | "down" | "missing" | "off";
 /** A step an agent is running, as the agent view shows it. The output lands when the organ answers (organs reply once). */
 export interface AgentStepHandle { output(text: string): void; /** ms: how long the organ took, as the journal recorded it */ done(ok?: boolean, summary?: string, via?: string, ms?: number): void }
@@ -95,6 +100,7 @@ export class App {
   private aview?: { id: string; box: BoxRenderable; head: TextRenderable; sub: TextRenderable; feed: ScrollBoxRenderable; rows: Map<AgentStep, TextRenderable>; stop?: () => void };
   // /mcp: the MCP servers Kin knows, read-only
   private mcpData: McpView = { rows: [], source: "" }; private mview?: { box: BoxRenderable; text: TextRenderable; at: number; open: Set<string> };
+  private acData: AccountsView = { store: "", agents: [] }; private acview?: { box: BoxRenderable; text: TextRenderable; at: number };
 
   constructor(r: CliRenderer, h: Handlers) {
     this.r = r; this.h = h; r.setBackgroundColor(theme.bg); this.style = SyntaxStyle.fromStyles(md() as any, (r as any).nativeScene);
@@ -498,7 +504,7 @@ export class App {
   /** ←/→ to choose, enter to confirm; o / a / d work as shortcuts. Typing is held until you answer.
    *  Pass a diff and the card shows the exact change you're approving. */
   ask(what: string, why: string, opts: { diff?: { path: string; patch: DiffInput }; mark?: string } = {}): Promise<Answer> {
-    this.closeAgent(false); this.closeMcp(false); this.closePalette(false); this.composer.close(); this.composer.blur(); this.composer.locked = true;
+    this.closeAgent(false); this.closeMcp(false); this.closeAccounts(false); this.closePalette(false); this.composer.close(); this.composer.blur(); this.composer.locked = true;
     const card = new BoxRenderable(this.r, { flexDirection: "column", border: true, borderStyle: "rounded", borderColor: theme.warn, backgroundColor: theme.raised,
       paddingLeft: 2, paddingRight: 2, marginTop: 1, gap: 1, title: " Needs your OK ", titleColor: theme.warn });
     card.add(new TextRenderable(this.r, { content: why, fg: theme.text, wrapMode: "word" }));
@@ -532,7 +538,7 @@ export class App {
   /** Asks for a secret in its own overlay. Typed or pasted text shows as dots, is held only in this closure,
    *  and resolves once; esc resolves undefined. It never touches the composer, history, sessions or journal. */
   secret(title: string, why: string): Promise<string | undefined> {
-    this.closeAgent(false); this.closeMcp(false); this.closePalette(false); this.composer.close(); this.composer.blur(); this.composer.locked = true;
+    this.closeAgent(false); this.closeMcp(false); this.closeAccounts(false); this.closePalette(false); this.composer.close(); this.composer.blur(); this.composer.locked = true;
     const box = new BoxRenderable(this.r, { position: "absolute", top: 3, left: "20%", width: "60%", zIndex: 110, flexDirection: "column", gap: 1,
       border: true, borderStyle: "rounded", borderColor: theme.lineHi, backgroundColor: theme.raised, paddingLeft: 2, paddingRight: 2, title: ` ${title} `, titleColor: theme.text });
     box.add(new TextRenderable(this.r, { content: why, fg: theme.soft, wrapMode: "word" }));
@@ -621,7 +627,7 @@ export class App {
   // type to reply to that thread (a busy one queues it). On "+ New thread", typing dispatches a fresh thread
   // that runs in the background while you keep going. enter on an empty box opens the row; esc closes.
   openDash() {
-    if (this.dash) return this.closeDash(); this.closeAgent(false); this.closeMcp(false); this.closePalette(false); this.composer.close(); this.composer.blur();
+    if (this.dash) return this.closeDash(); this.closeAgent(false); this.closeMcp(false); this.closeAccounts(false); this.closePalette(false); this.composer.close(); this.composer.blur();
     const box = new BoxRenderable(this.r, { position: "absolute", top: 0, left: 0, width: "100%", height: "100%", zIndex: 80, flexDirection: "column", backgroundColor: theme.bg, paddingLeft: 3, paddingRight: 3, paddingTop: 1 });
     const head = new TextRenderable(this.r, { content: "", height: 1 });
     const list = new TextRenderable(this.r, { content: "", flexGrow: 1, marginTop: 1 });
@@ -713,7 +719,7 @@ export class App {
   // what it ran, where, how long, its fence and journal number, and what it printed (cleaned). You only watch: nothing
   // typed here reaches the agent, and every permission still goes through Kin's Gate.
   /** The agents Kin knows right now. empty: what to say when there are none yet (her tools start on first use). */
-  setAgents(rows: AgentRow[], empty = "start on first use") { this.agents = rows.map(a => ({ ...a, name: clean(a.name), why: a.why && clean(a.why) })); this.agentEmpty = empty; this.paintAgents(); this.paintAgentView(); }
+  setAgents(rows: AgentRow[], empty = "start on first use") { this.agents = rows.map(a => ({ ...a, name: clean(a.name), why: a.why && clean(a.why), account: a.account && clean(a.account) })); this.agentEmpty = empty; this.paintAgents(); this.paintAgentView(); }
   get agentRows() { return [...this.agents]; }
   private running(id: string) { return (this.agentLog.get(id) ?? []).filter(s => s.end === undefined); }
   private agentsBusy() { for (const l of this.agentLog.values()) if (l.some(s => s.end === undefined)) return true; return false; }
@@ -755,7 +761,8 @@ export class App {
       const st8 = this.agentState(a.id), sel = this.agentSel === a.id || this.aview?.id === a.id;
       const dot = this.agentDot(a.id, st8);
       const nc = sel ? theme.text : st8 === "working" || st8 === "idle" ? theme.soft : theme.dim, nm = cut(a.name, w - 2);
-      line(a.id, [dot, fg(nc)(" "), fg(nc)(sel ? bold(nm) : nm)]);
+      const acct = a.account && nm.length + 3 + a.account.length <= w - 2 ? a.account : undefined; // only when it fits on the row
+      line(a.id, [dot, fg(nc)(" "), fg(nc)(sel ? bold(nm) : nm), ...(acct ? [fg(theme.faint)(` · ${acct}`)] : [])]);
       if (st8 === "working") { const run = this.running(a.id), s = run[run.length - 1], room = w - 2;
         const task = `${s.label} ${s.detail}`.trim() + (run.length > 1 ? ` +${run.length - 1}` : ""), withThread = s.thread ? `${task} · ${s.thread}` : task;
         line(a.id, [fg(theme.dim)("  " + (withThread.length <= room ? withThread : cut(task, room)))]); }
@@ -775,7 +782,7 @@ export class App {
     const a = this.agents.find(x => x.id.toLowerCase() === k || x.name.toLowerCase() === k) ?? this.agents.find(x => x.name.toLowerCase().startsWith(k) || x.id.toLowerCase().startsWith(k));
     if (!a) return false;
     if (this.pending || this.secretP) return false; // a question waiting on you comes first
-    this.closeAgent(false); this.closeMcp(false); this.closeDash(); this.closePalette(false); this.composer.close(); this.composer.blur();
+    this.closeAgent(false); this.closeMcp(false); this.closeAccounts(false); this.closeDash(); this.closePalette(false); this.composer.close(); this.composer.blur();
     const box = new BoxRenderable(this.r, { position: "absolute", top: 0, left: 0, width: "100%", height: "100%", zIndex: 85, flexDirection: "column", backgroundColor: theme.bg, paddingLeft: 3, paddingRight: 3, paddingTop: 1 });
     const head = new TextRenderable(this.r, { content: "", height: 1 }), sub = new TextRenderable(this.r, { content: "", height: 1 });
     const feed = new ScrollBoxRenderable(this.r, { flexGrow: 1, stickyScroll: true, stickyStart: "bottom", backgroundColor: theme.bg, marginTop: 1,
@@ -822,6 +829,57 @@ export class App {
     if (!run.length && v.stop) { v.stop(); v.stop = undefined; }
   }
 
+  // ---------- /accounts: every agent's accounts, the active one marked; enter switches (a hot swap), a adds ----------
+  /** What /accounts shows (from the caller's account store). Cleaned here; keys never reach this view, only masks. */
+  setAccounts(v: AccountsView) {
+    this.acData = { store: clean(v.store), agents: v.agents.map(a => ({ ...a, id: clean(a.id), name: clean(a.name), system: clean(a.system), route: clean(a.route), active: clean(a.active),
+      accounts: a.accounts.map(x => ({ name: clean(x.name), provider: clean(x.provider), hint: clean(x.hint), host: clean(x.host) })) })) };
+    if (this.acview) this.acview.at = Math.min(this.acview.at, Math.max(0, this.acRows().length - 1));
+    this.paintAccounts();
+  }
+  /** The rows you can pick: each agent's System default, then its named accounts. */
+  private acRows() { return this.acData.agents.flatMap(a => [{ agent: a.id, account: "system" }, ...a.accounts.map(x => ({ agent: a.id, account: x.name }))]); }
+  get accountsOpen() { return !!this.acview; }
+  /** The row under the cursor (agent and account), for tests and the add key. */
+  get accountPick() { const v = this.acview; return v ? this.acRows()[v.at] : undefined; }
+  openAccounts() {
+    if (this.pending || this.secretP) return false;
+    this.closeAccounts(false); this.closeMcp(false); this.closeAgent(false); this.closeDash(); this.closePalette(false); this.composer.close(); this.composer.blur();
+    const box = new BoxRenderable(this.r, { position: "absolute", top: 2, left: "8%", width: "84%", zIndex: 95, flexDirection: "column",
+      border: true, borderStyle: "rounded", borderColor: theme.lineHi, backgroundColor: theme.raised, paddingLeft: 2, paddingRight: 2, title: " Accounts ", titleColor: theme.text });
+    const text = new TextRenderable(this.r, { content: "", bg: theme.raised } as any); box.add(text); this.r.root.add(box);
+    // start on the active row of the first agent
+    const first = this.acData.agents[0]; const at = first ? Math.max(0, this.acRows().findIndex(r => r.agent === first.id && r.account === first.active)) : 0;
+    this.acview = { box, text, at }; this.paintAccounts(); this.paintStatus(); return true;
+  }
+  closeAccounts(refocus = true) { const v = this.acview; if (!v) return; this.acview = undefined; this.r.root.remove(v.box); v.box.destroyRecursively(); if (refocus) setTimeout(() => this.composer.focus(), 0); this.paintStatus(); }
+  private accountsKey(k: any, eat: () => void) {
+    const v = this.acview!, rows = this.acRows(), n = rows.length; eat();
+    if (k.name === "escape" || k.name === "q") return this.closeAccounts();
+    if (k.name === "up" || k.name === "down") { if (n) v.at = (v.at + (k.name === "up" ? n - 1 : 1)) % n; return this.paintAccounts(); }
+    const row = rows[v.at]; if (!row) return;
+    if (k.name === "return" || k.name === "enter") { this.h.onAccountUse?.(row.agent, row.account); return; }
+    if (k.name === "a") { this.closeAccounts(false); this.h.onAccountAdd?.(row.agent); return; }
+  }
+  private paintAccounts() {
+    const v = this.acview; if (!v) return; const d = this.acData, rows = this.acRows(), sel = rows[v.at];
+    const W = Math.max(30, Math.floor(this.r.width * 0.84) - 6), cut = (x: string, n: number) => x.length > n ? x.slice(0, Math.max(0, n - 1)) + "…" : x;
+    const out: TextChunk[] = []; const nl = () => out.push(fg(theme.raised)("\n"));
+    out.push(fg(theme.soft)(cut(`keys stay with Kin (${d.store === "file (owner-only)" ? "an owner-only file in ~/.elakyn" : d.store}) · shown only as their last four characters`, W)));
+    if (!d.agents.length) { nl(); nl(); out.push(fg(theme.dim)("No agents yet.")); }
+    for (const a of d.agents) {
+      nl(); nl(); out.push(fg(theme.text)(bold(cut(a.name, 30))), fg(theme.faint)(cut(`  ${a.route}`, Math.max(0, W - a.name.length))));
+      const line = (account: string, label: string, rest: TextChunk[]) => {
+        const on = sel?.agent === a.id && sel.account === account, active = a.active === account; nl();
+        out.push(fg(on ? theme.kin : theme.raised)("▍ "), fg(active ? theme.ok : theme.faint)(active ? "● " : "○ "), fg(on ? theme.text : active ? theme.soft : theme.dim)(on ? bold(label.padEnd(18)) : label.padEnd(18)), ...rest);
+      };
+      line("system", "System default", [fg(theme.dim)(cut(a.system, Math.max(0, W - 22)))]);
+      for (const x of a.accounts) line(x.name, cut(x.name, 18), [fg(theme.soft)(cut(x.provider, 14).padEnd(15)), fg(theme.dim)(x.hint.padEnd(10)), fg(theme.faint)(cut(x.host, Math.max(0, W - 49)))]);
+    }
+    nl(); nl(); out.push(fg(theme.faint)(cut("enter switches (its next request uses it) · a adds an account · or in a terminal: elakyn accounts", W)));
+    v.text.content = st(out);
+  }
+
   // ---------- /mcp: every MCP server Kin knows, its tools, and the route a call takes (read-only) ----------
   /** What /mcp shows. The caller words each route from the code that runs it; here it is only cleaned and painted. */
   setMcp(v: McpView) {
@@ -835,7 +893,7 @@ export class App {
   /** The popup. ↑↓ picks a server, enter (or →) shows its tools, esc closes. Nothing here reaches a server. */
   openMcp() {
     if (this.pending || this.secretP) return false;
-    this.closeMcp(false); this.closeAgent(false); this.closeDash(); this.closePalette(false); this.composer.close(); this.composer.blur();
+    this.closeMcp(false); this.closeAccounts(false); this.closeAgent(false); this.closeDash(); this.closePalette(false); this.composer.close(); this.composer.blur();
     const box = new BoxRenderable(this.r, { position: "absolute", top: 2, left: "8%", width: "84%", zIndex: 95, flexDirection: "column",
       border: true, borderStyle: "rounded", borderColor: theme.lineHi, backgroundColor: theme.raised, paddingLeft: 2, paddingRight: 2, title: " MCP servers ", titleColor: theme.text });
     const text = new TextRenderable(this.r, { content: "", bg: theme.raised } as any); box.add(text); this.r.root.add(box);
@@ -930,6 +988,7 @@ export class App {
     if (this.dash) return this.dashKey(k, eat);
     if (this.aview) return this.agentKey(k, eat);
     if (this.mview) return this.mcpKey(k, eat);
+    if (this.acview) return this.accountsKey(k, eat);
     if (this.pending) {
       const p = this.pending; eat();
       if (k.name === "left") { p.pick = (p.pick + 2) % 3; this.paintButtons(); return; }
@@ -983,6 +1042,7 @@ export class App {
     if (this.dash) return "esc close";
     if (this.aview) return "esc back · ↑↓ scroll";
     if (this.mview) return "↑↓ pick · enter tools · esc close";
+    if (this.acview) return "↑↓ pick · enter use · a add · esc close";
     if (this.homeBox) return "";
     if (this.secretP) return "enter save · esc cancel";
     if (this.pending) return "←/→ choose · enter confirm · o a d";

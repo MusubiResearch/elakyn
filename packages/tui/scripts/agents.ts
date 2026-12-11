@@ -2,7 +2,7 @@
 // the way tui.ts does: setAgents with rows as body.ts's agents() makes them, agentStep per step as the registry's watch
 // events report them, and labels/summaries/provenance worded as toolLabel, toolSummary and stepVia word them.
 // The /mcp popup's rows come from a real Body.mcp() over a scratch mcp.json and the parts the registry reports.
-//   bun scripts/agents.ts <side|view|mcp>   ->  scripts/shot-agents-<side|view|mcp>.json   (python3 scripts/shot.py agents-side)
+//   bun scripts/agents.ts <side|view|mcp|accounts>   ->  scripts/shot-agents-<…>.json   (python3 scripts/shot.py agents-side)
 import { createTestRenderer } from "@opentui/core/testing";
 import { App } from "../src/app.ts";
 import { Body } from "../src/body.ts";
@@ -53,6 +53,24 @@ if (which === "mcp") {
   (body as any).registry = { tools: () => Object.entries(about).map(([name, d]) => ({ name, description: `[github] ${d}`, capability: "other", parameters: {} })) };
   app.setMcp(body.mcp()); app.openMcp(); await t.flush();
   t.mockInput.pressEnter(); await wait(30); // open github's tools
+}
+if (which === "accounts") {
+  // a real account store in a scratch home (owner-only file keyring), with fake keys; the popup shows only their last four
+  const { Accounts, FileKeyring } = await import("../../kin/src/index.ts"); const { accountsView, spoolAgents } = await import("../src/cli/accounts.ts");
+  const home = "/tmp/elakyn-shots/home/you/.elakyn-accounts"; mkdirSync(home, { recursive: true, mode: 0o700 });
+  const acc = new Accounts({ home, keyring: new FileKeyring(join(home, "credentials.json")), env: {}, agents: spoolAgents() });
+  const fake = (p: string, tail: string) => p + "x".repeat(28) + tail; // not real keys
+  acc.agents.add("kin", "anthropic", fake("sk-" + "ant-", "9f2c"), "work");
+  acc.agents.add("hermes", "openrouter", fake("sk-" + "or-", "71ab"), "openrouter"); acc.agents.add("hermes", "anthropic", fake("sk-" + "ant-", "c04e"), "team");
+  acc.agents.use("kin", "system"); acc.agents.use("hermes", "openrouter");
+  acc.agents.add("opencode", "opencode", fake("zen-", "5d1e"), "zen");
+  app.setAgents([
+    { id: "hermes", name: "Hermes Agent", state: "up", fence: "fenced (bwrap)" },
+    { id: "opencode", name: "OpenCode", state: "up", fence: "fenced (bwrap, read-only)" },
+    { id: "helpers", name: "Hermes helpers", state: "up", fence: "fenced (bwrap)", account: "openrouter" },
+  ]);
+  app.setAccounts(accountsView(acc)); app.openAccounts(); await t.flush();
+  t.mockInput.pressArrow("down"); t.mockInput.pressArrow("down"); t.mockInput.pressArrow("down"); await wait(30); // move onto Hermes's active account
 }
 if (which === "view") {
   await wait(1200); // let the timer tick

@@ -4,10 +4,10 @@
 import { join } from "node:path";
 import { Accounts, Catalog, defaultHome, defaultKeyring } from "../../../kin/src/index.ts";
 
-export async function accountsCli(home = defaultHome()) {
+export async function accountsCli(home = defaultHome(), agents?: { id: string; name: string }[]) {
   const cache = join(home, "cache", "models.json"); // an explicit CLI command is consent to fetch the public catalog
   if (Catalog.stale(cache)) try { await Catalog.refresh(cache); } catch {}
-  return new Accounts({ home, keyring: defaultKeyring(home) });
+  return new Accounts({ home, keyring: defaultKeyring(home), agents });
 }
 
 export async function readSecret(prompt: string): Promise<string> {

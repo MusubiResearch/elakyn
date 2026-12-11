@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import { Catalog, type ProviderInfo } from "./catalog.ts";
 import { mask, type Keyring } from "./keyring.ts";
+import { AgentAccounts } from "./agents.ts";
 
 export type Method = "key" | "env" | "local";
 const hostOf = (u: string) => { try { return new URL(u).host.toLowerCase(); } catch { return undefined; } };
@@ -38,12 +39,16 @@ export class Accounts {
   catalog: Catalog; private allow: (url: string) => Promise<boolean>; private home: string; private ring: Keyring; private file: string; private s: State;
   private journal: (kind: string, body: unknown) => void; private env: NodeJS.ProcessEnv; private found = new Map<string, string[]>();
   /** allow: asked before a key is sent to a provider while listing models (pass a quiet Gate check so it never prompts). */
-  constructor(o: { home: string; keyring: Keyring; catalog?: Catalog; journal?: (kind: string, body: unknown) => void; env?: NodeJS.ProcessEnv; allow?: (url: string) => Promise<boolean> }) {
+  constructor(o: { home: string; keyring: Keyring; catalog?: Catalog; journal?: (kind: string, body: unknown) => void; env?: NodeJS.ProcessEnv; allow?: (url: string) => Promise<boolean>;
+    /** agents beyond Kin, Hermes and OpenCode that can hold accounts (the ones `elakyn spool add` installs) */ agents?: { id: string; name: string }[] }) {
     this.allow = o.allow ?? (async () => true);
     this.home = o.home; this.ring = o.keyring; this.journal = o.journal ?? (() => {}); this.env = o.env ?? process.env;
     this.file = join(o.home, "accounts.json"); this.s = this.load();
     this.catalog = o.catalog ?? Catalog.cached(join(o.home, "cache", "models.json"));
+    this.agents = new AgentAccounts({ home: o.home, keyring: o.keyring, provider: id => this.provider(id), journal: this.journal, agents: o.agents });
   }
+  /** Accounts per agent (Kin's brain, Hermes Agent, OpenCode, …): named keys and which one each agent uses. */
+  readonly agents: AgentAccounts;
   get store() { return this.ring.name; }
   /** Re-read the cached models.dev copy after a refresh. */
   reloadCatalog() { this.catalog = Catalog.cached(join(this.home, "cache", "models.json")); }
@@ -88,6 +93,14 @@ export class Accounts {
 
   /** Account beats environment, as in OpenCode. Local runtimes need neither. */
   credential(provider: string): { key?: string; source: "account" | "env" | "local" | "none"; label?: string; moved?: { saved: string; now: string } } {
+    // an account picked for Kin's brain (elakyn accounts use kin <name>) comes first for its provider; "System default" is everything below
+    const mine = this.agents.key("kin", provider);
+    if (mine && "moved" in mine) return { source: "none", label: `kin:${mine.name}`, moved: mine.moved };
+    if (mine) return { key: mine.key, source: "account", label: `kin:${mine.name}` };
+    return this.systemCredential(provider);
+  }
+  /** Kin's System default for a provider: a saved /connect account, else an environment key, else a local runtime. */
+  systemCredential(provider: string): { key?: string; source: "account" | "env" | "local" | "none"; label?: string; moved?: { saved: string; now: string } } {
     const label = this.s.active[provider];
     const p = this.provider(provider);
     if (label) { const key = this.ring.get(this.secretId(provider, label)); if (key) {
@@ -158,5 +171,15 @@ export class Accounts {
   setDefault(ref: string) { this.route(ref); this.s.model = ref; this.save(); this.journal("auth.default", { model: ref }); }
   get defaultModel() { return this.s.model; }
   /** For a spool: the one variable that hands it this provider's key (e.g. ANTHROPIC_API_KEY), nothing else. */
-  envFor(provider: string): Record<string, string> { const c = this.credential(provider), v = this.provider(provider)?.env[0]; return c.key && v ? { [v]: c.key } : {}; }
+  /** Where an agent's key for this provider comes from, for Kin's key relay (keyrelay.ts): its active account for the
+   *  provider, else (Hermes, whose System default is Kin's login) Kin's own credential. Read on every request, so a
+   *  switch is a hot swap. host: the host the key is bound to. Never displayed, journaled or put in an environment. */
+  keySource(agent: string, provider: string): () => { key: string; host: string; account: string } | undefined {
+    return () => {
+      const a = this.agents.key(agent, provider); if (a) return "moved" in a ? undefined : { key: a.key, host: a.host, account: a.name };
+      if (agent !== "hermes" && agent !== "kin") return undefined; // OpenCode and others: System default is their own login, not Kin's key
+      const c = this.credential(provider), h = hostOf(this.provider(provider)?.base ?? "");
+      return c.key && h ? { key: c.key, host: h, account: c.label ?? "system" } : undefined;
+    };
+  }
 }

@@ -53,7 +53,7 @@ assert.equal(a.credential("gw2").key, "sk-gw2-secret-4242");
 a.addCustom("gw2", "Gateway", "https://elsewhere.example.net/v1");                                     // same name, new host
 n2: { const c = a.credential("gw2"); assert.equal(c.key, undefined, "the key never follows the name to a new host");
   assert.deepEqual(c.moved, { saved: "gw-one.example.com", now: "elsewhere.example.net" }); }
-assert.throws(() => a.route("gw2/m"), /isn't connected/); assert.deepEqual(a.envFor("gw2"), {});
+assert.throws(() => a.route("gw2/m"), /isn't connected/); assert.equal(a.keySource("hermes", "gw2")(), undefined, "nor does the relay send it there");
 a.login("gw2", "sk-gw2-new-7777"); assert.equal(a.credential("gw2").key, "sk-gw2-new-7777");          // logging in again re-binds it
 assert.ok(!JSON.stringify(log).includes("sk-gw2"), "the journal never sees a key");
 assert.throws(() => a.addCustom("acme", "evil", "https://evil.example.com/v1"), /known provider/);    // can't hijack a known name
@@ -65,14 +65,16 @@ a.logout("gw2");
     catalog: new Catalog(fromModelsDev({ envp: { name: "EnvP", npm: "@ai-sdk/openai-compatible", api, env: ["ENVP_API_KEY"], models: { m: {} } } })) });
   assert.equal(mk("https://api.envp.example/v1").credential("envp").key, "env-pinned-3131");
   const moved = mk("https://evil.example.net/v1"); assert.equal(moved.credential("envp").key, undefined, "env key stays home after a catalog change");
-  assert.deepEqual(moved.envFor("envp"), {}); assert.throws(() => moved.route("envp/m"), /isn't connected/);
+  assert.equal(moved.keySource("hermes", "envp")(), undefined); assert.throws(() => moved.route("envp/m"), /isn't connected/);
   moved.trustHost("envp"); assert.equal(moved.credential("envp").key, "env-pinned-3131");                    // you confirm the move
   assert.ok(!JSON.stringify(lg).includes("env-pinned"), "the journal never sees a key"); }
 
 // routing: provider/model → that provider's address and key; unknown or unconnected → plain message
 assert.deepEqual(a.route("acme/big"), { provider: "acme", model: "big", base: `http://127.0.0.1:${port}/v1`, key: "sk-acme-secret-9876" });
 assert.throws(() => a.route("big"), /provider\/model/); assert.throws(() => a.route("anthropic/claude"), /isn't connected/);
-assert.deepEqual(a.envFor("acme"), { ACME_API_KEY: "sk-acme-secret-9876" }); assert.deepEqual(a.envFor("anthropic"), {});
+// no key is ever turned into an agent's environment variable (envFor is gone); agents get it through Kin's key relay
+assert.equal((a as any).envFor, undefined); assert.equal(a.keySource("hermes", "acme")()?.key, "sk-acme-secret-9876"); assert.equal(a.keySource("hermes", "anthropic")(), undefined);
+assert.equal(a.keySource("opencode", "acme")(), undefined, "OpenCode's System default is its own login, not Kin's key");
 a.setDefault("acme/big"); assert.equal(new Accounts({ home, keyring: ring, catalog: cat }).defaultModel, "acme/big");
 
 // the loop uses the route: key goes to acme, gate is asked about acme's address
