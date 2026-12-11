@@ -1,6 +1,7 @@
 # PNG (or GIF) from the cell dumps written by scripts/shot.ts and scripts/anim.ts
 #   python3 scripts/shot.py preview        -> elakyn_tui_preview.png
 #   python3 scripts/shot.py --gif anim     -> elakyn_tui_anim.gif (frames from scripts/anim.json)
+#   python3 scripts/shot.py hero docs.png  -> a PNG at the path you give (scripts/readme-shots.sh uses this)
 import json, sys; from PIL import Image, ImageDraw, ImageFont
 f=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf',18); fb=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf',18)
 cw,ch,pad=11,22,28
@@ -32,4 +33,4 @@ if sys.argv[1]=='--gif':
   frames=[render(fr).convert('P',palette=Image.ADAPTIVE,colors=128) for fr in d['frames']]
   frames[0].save(f'elakyn_tui_{name}.gif',save_all=True,append_images=frames[1:],duration=d.get('ms',50),loop=0,optimize=True)
 else:
-  name=sys.argv[1]; render(json.load(open(f'scripts/shot-{name}.json'))).save(f'elakyn_tui_{name}.png')
+  name=sys.argv[1]; render(json.load(open(f'scripts/shot-{name}.json'))).save(sys.argv[2] if len(sys.argv)>2 else f'elakyn_tui_{name}.png')
