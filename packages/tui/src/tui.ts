@@ -8,7 +8,7 @@ import { DiskCore, defaultHome, Goals, GOAL_MAX_TURNS, parseGoal, describeGoal, 
   WebAccess, WEB_PROVIDERS, loadWebChoice, saveWebChoice, webKeyId, checkSecret, TrustStore, brainAdvice, isNetworkError, keyRelay } from "../../kin/src/index.ts";
 import { Body, kinTurn, showStatus, trustQuestion, stepThread, toolLabel, toolSummary } from "./body.ts"; import { stepVia, type OrganStep } from "../../kin/src/index.ts"; import type { AgentStepHandle } from "./app.ts"; import { SLASH } from "./commands.ts";
 import { realpathSync } from "node:fs";
-import { SHORT, VERSION } from "./version.ts"; import { latest, newer } from "./cli/latest.ts";
+import { SHORT, VERSION } from "./version.ts"; import { spoolAgents, accountsView as accountsViewOf } from "./cli/accounts.ts"; import { latest, newer } from "./cli/latest.ts";
 
 const argv = process.argv.slice(2);
 const sessions = new SessionStore(process.cwd());
@@ -44,7 +44,7 @@ let sandboxMode: SandboxMode = (() => { try { return modeFrom(process.env.ELAKYN
 const saveSandbox = (m: SandboxMode) => { try { mkdirSync(defaultHome(), { recursive: true }); prefs = { ...prefs, sandbox: m }; writeFileSync(prefsPath, JSON.stringify(prefs, null, 2)); } catch {} };
 const loop = new ModelLoop(core, gate, () => skills.activeSkills()); const pool = new Pool(join(defaultHome(), "pool.jsonl")); loop.setPool(pool);
 const keyring = defaultKeyring(defaultHome());
-const accounts = new Accounts({ home: defaultHome(), keyring, journal: (k, b) => core.journal(k, b),
+const accounts = new Accounts({ home: defaultHome(), keyring, journal: (k, b) => core.journal(k, b), agents: spoolAgents(),
   allow: url => gate.check({ t: "network", url }, { quiet: true }) }); // listing models never prompts; it falls back to the catalog
 loop.setRouter(ref => accounts.route(ref)); if (accounts.defaultModel) loop.setModel(accounts.defaultModel); const histories = new Map<string, Msg[]>(); const hist = (t: string) => histories.get(t) ?? (histories.set(t, []), histories.get(t)!);
 // her hands: the organs (Hermes's file, search and shell tools for now), started on first use. ELAKYN_TOOLS=off answers without them.
@@ -100,6 +100,7 @@ app = new App(r, {
   onInterrupt: th => { if (goalRunning.has(th)) goalStop(th, "you pressed esc"); stoppers.get(th)?.abort(); },
   sessions: () => sessions.list().map(s => ({ id: s.id, title: s.title, age: ago(s.updated), turns: s.turns, thread: s.thread })),
   onResume: id => bringBack(id),
+  onAccountUse: (agent, account) => useAccount(agent, account), onAccountAdd: agent => { void addAccountHere(agent); },
   onPin: () => { try { mkdirSync(defaultHome(), { recursive: true }); prefs = { ...prefs, pins: { ...(prefs.pins ?? {}), [process.cwd()]: app.pinned } }; writeFileSync(prefsPath, JSON.stringify(prefs, null, 2), { mode: 0o600 }); } catch {} },
   onModel: m => { loop.setModel(m); try { if (m.includes("/")) accounts.setDefault(m); } catch (e: any) { app.say("note", e.message); } refresh(); },
   async onSubmit(said, thread, mentions) {
@@ -118,6 +119,7 @@ app = new App(r, {
     if (cmd === "/dashboard" || cmd === "/sessions") return app.openDash();
     if (cmd === "/agents" || (cmd === "/agent" && !arg)) return app.agentsMenu();
     if (cmd === "/mcp") return openMcp();
+    if (cmd === "/accounts" || cmd === "/account") return openAccounts();
     if (cmd === "/agent") { if (!app.openAgent(arg)) app.say("note", `No agent called ${arg}. /agents lists them.`, thread); return; }
     if (cmd === "/rename" && arg) { sessions.rename(sid(thread), arg); app.setTitle(thread, arg); app.say("note", `Renamed to “${arg}”.`); return; }
     if (cmd === "/fork") { // a peer thread that starts from a copy of this talk; her memory stays one
@@ -328,7 +330,28 @@ async function trustCmd(arg: string) {
 
 // ---- /status: what's working and what isn't, by ability, from live checks. The rows never name the parts underneath;
 // /status details adds which part provides each ability.
-const showAbilities = () => { app.setAbilities(body.summary()); body.refreshParts(); if (app.mcpOpen) app.setMcp(body.mcp()); app.setAgents(body.agents(), body.why && !body.registry && toolsOff() ? "off for this launch" : "start on first use"); };
+// each agent row carries its active account's name (dim, when it fits); the Hermes helpers use Hermes Agent's accounts
+const withAccounts = (rows: ReturnType<typeof body.agents>) => rows.map(r => { const a = accounts.agents.active(r.id === "helpers" ? "hermes" : r.id); return a && r.id !== "hermes" && r.id !== "opencode" ? { ...r, account: a.name } : r; });
+const showAbilities = () => { app.setAbilities(body.summary()); body.refreshParts(); if (app.mcpOpen) app.setMcp(body.mcp()); if (app.accountsOpen) app.setAccounts(accountsView()); app.setAgents(withAccounts(body.agents()), body.why && !body.registry && toolsOff() ? "off for this launch" : "start on first use"); };
+// ---- /accounts: every agent's accounts (System default + named keys); enter switches, a adds. Keys never shown, only masks.
+const accountsView = () => accountsViewOf(accounts);
+const openAccounts = () => { app.setAccounts(accountsView()); app.openAccounts(); };
+function useAccount(agent: string, account: string) {
+  if (!accounts.agents.use(agent, account)) return; const n = accounts.agents.agent(agent)!.name;
+  app.setAccounts(accountsView()); showAbilities(); app.toast(account === "system" ? `${n}: System default` : `${n} now uses ${account}`, 1600);
+}
+async function addAccountHere(agent: string) {
+  const ag = accounts.agents.agent(agent); if (!ag) return;
+  const keyed = accounts.providers().filter(p => !p.local);
+  app.choose(`Add an account for ${ag.name}: pick its provider`, keyed.map(p => ({ name: p.name, hint: p.id, run: async () => {
+    const host = (() => { try { return new URL(p.base).host; } catch { return p.base; } })();
+    const key = await app.secret(`${ag.name} · ${p.name}`, `Paste the ${p.name} API key for ${ag.name}. It goes to ${accounts.store}, is sent only to ${host}${ag.id === "kin" ? "" : ` through my key relay (${ag.name} never sees it)`}, and never enters chat, sessions or memory.`);
+    if (!key) { app.toast("Cancelled", 1200); return openAccounts(); }
+    const taken = new Set(accounts.agents.rows().find(r => r.agent.id === ag.id)?.accounts.map(x => x.name)); let name = p.id; for (let i = 2; taken.has(name); i++) name = `${p.id}-${i}`;
+    try { const a = accounts.agents.add(ag.id, p.id, key, name);
+      app.toast(`${ag.name} now uses ${a.name}`, 1600); } catch (e: any) { app.say("note", e.message); }
+    showAbilities(); openAccounts(); } })));
+}
 // ---- /mcp: the MCP servers Kin knows, their tools, and the route a call takes (read-only popup)
 const openMcp = () => { body.refreshParts(); app.setMcp(body.mcp()); app.openMcp(); };
 const status = (details: boolean, thread: string) => showStatus({ app, thread, body, loop, gate, core, home: defaultHome(), keyring, sandbox: sandboxMode, unsafe, details });
@@ -351,6 +374,7 @@ app.setCommands([
   { name: "Dashboard", hint: "ctrl+\\  every thread at once", run: () => app.openDash() },
   { name: "Agents", hint: "who's working on what · watch one, read-only · /agents", run: () => app.agentsMenu() },
   { name: "MCP servers", hint: "what's connected, its tools, and how a call gets there · /mcp", run: () => openMcp() },
+  { name: "Accounts", hint: "each agent's accounts: which one it uses, switch or add · /accounts", run: () => openAccounts() },
   { name: "Verify journal", hint: "check the hash chain", run: () => note(core.verifyJournal() ? "Journal intact." : "Journal was altered!") },
   ...(Object.keys(palettes)).map(n => ({ name: `Theme: ${n}`, hint: n === theme.name ? "current ✓" : n === "ink" ? "clean neutrals, madder glow · next launch" : "indigo night · next launch", run: () => { saveTheme(n); note(`Saved ${n}. It takes over next launch.`); } })),
   { name: "Quit", hint: "/quit", run: quit },

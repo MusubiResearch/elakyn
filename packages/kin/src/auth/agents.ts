@@ -26,8 +26,8 @@ export interface AgentInfo { id: string; name: string; /** what "System default"
 /** The agents Kin knows how to hand a key to. Others (from `elakyn spool add`) are added by id. */
 export const KNOWN_AGENTS: AgentInfo[] = [
   { id: "kin", name: "Kin's brain", system: "your /connect logins and environment keys", route: "Kin calls the provider herself; the key never leaves her process", driven: true },
-  { id: "hermes", name: "Hermes Agent", system: "Kin's login for the model's provider", route: "through Kin's key relay: Hermes gets a local address and a placeholder key", driven: true },
-  { id: "opencode", name: "OpenCode", system: "OpenCode's own login (opencode auth login)", route: "through Kin's key relay: OpenCode's config points at a local address with a placeholder key", driven: true },
+  { id: "hermes", name: "Hermes Agent", system: "Kin's login for the model's provider", route: "Hermes helpers: via Kin's key relay (local address + placeholder key)", driven: true },
+  { id: "opencode", name: "OpenCode", system: "OpenCode's own login (opencode auth login)", route: "when it runs as an agent: via Kin's key relay (local address + placeholder key)", driven: true },
 ];
 const OTHER = (id: string, name = id): AgentInfo => ({ id, name, system: "its own login", route: "kept for later: Kin doesn't drive this agent yet, so no key is handed to it", driven: false });
 
