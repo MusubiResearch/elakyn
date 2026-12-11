@@ -978,7 +978,7 @@ export class App {
     if (this.secretP) return "enter save · esc cancel";
     if (this.pending) return "←/→ choose · enter confirm · o a d";
     if (this.pick) return "↑↓ move · enter run · esc close";
-    if (this.composer.menuOpen) return "↑↓ pick · tab complete · enter run · esc close";
+    if (this.composer.menuOpen) return `↑↓ pick · tab complete · enter ${this.composer.menuEnter ?? "run"} · esc close`;
     if (this.busyLabel || this.inflight) return "esc stop · enter queues";
     if (this.composer.lines > 1) return `${this.composer.lines} lines · enter send · ctrl+j new line`;
     return "/ commands · @ files · ctrl+p palette";

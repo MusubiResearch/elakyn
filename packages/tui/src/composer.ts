@@ -8,6 +8,9 @@ import { theme, mix } from "./theme.ts";
 import { rank, marks } from "./fuzzy.ts";
 
 export interface Slash { name: string; hint: string; args?: string }
+/** Enter runs a command whose arguments are all optional ([in brackets]) or that has none; one that needs an argument
+ *  (<in angle brackets>) is completed first so you can type it. */
+export const runsOnEnter = (s: Slash) => !s.args || s.args.trim().startsWith("[");
 export interface ComposerOpts { onSubmit(text: string): void; slash(): Slash[]; files(): string[]; onChange?(): void }
 type Item = { label: string; hint: string; insert: string; submit: boolean };
 const st = (c: TextChunk[]) => new StyledText(c);
@@ -41,6 +44,8 @@ export class Composer {
   get rows() { return Math.min(MAX_ROWS, Math.max(1, this.ta.virtualLineCount || 1)); }
   get menuOpen() { return !!this.menu; }
   get menuKind() { return this.menu?.kind; }
+  /** What enter does to the highlighted menu row: run it, or complete it so you can type its argument. */
+  get menuEnter(): "run" | "complete" | undefined { const m = this.menu; return m ? (m.items[m.pick]?.submit ? "run" : "complete") : undefined; }
   get lines() { return this.text.split("\n").length; }
   focus() { this.ta.focus(); } blur() { this.ta.blur(); }
   set locked(v: boolean) { this.box.borderColor = v ? theme.faint : theme.kin; this.prompt.fg = v ? theme.faint : theme.kin; }
@@ -62,7 +67,7 @@ export class Composer {
     if (!m || (m[2] === "/" && m.index + m[1].length !== 0)) return this.close();
     const kind = m[2] as "/" | "@", q = m[3], start = i - q.length - 1;
     const items: Item[] = kind === "/"
-      ? rank(q, this.o.slash(), s => s.name).map(s => ({ label: "/" + s.name + (s.args ? " " + s.args : ""), hint: s.hint, insert: "/" + s.name + " ", submit: !s.args }))
+      ? rank(q, this.o.slash(), s => s.name).map(s => ({ label: "/" + s.name + (s.args ? " " + s.args : ""), hint: s.hint, insert: "/" + s.name + " ", submit: runsOnEnter(s) }))
       : rank(q, this.o.files(), f => f).slice(0, 50).map(f => ({ label: "@" + f, hint: "", insert: "@" + f + " ", submit: false }));
     if (!items.length) return this.close();
     this.menu = { kind, start, items, q, pick: Math.min(this.menu?.kind === kind ? this.menu.pick : 0, items.length - 1) }; this.paintMenu();
