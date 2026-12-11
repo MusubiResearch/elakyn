@@ -27,8 +27,17 @@ export function verifierEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Proces
   return fromSource ? env : { ...env, ELAKYN_VERIFY_BIN: process.execPath };
 }
 
+/** A copy a package manager put here updates through that manager, not the installer (which would add a second copy). */
+export function managedBy(bin = process.execPath): { name: string; how: string } | undefined {
+  if (/\/Cellar\/elakyn\//.test(bin) || /\/(homebrew|linuxbrew)\//.test(bin)) return { name: "Homebrew", how: "brew upgrade elakyn" };
+  if (/[\\/]node_modules[\\/]@elakyn[\\/]/.test(bin)) return { name: "npm", how: "npm i -g elakyn@latest   (or: bun add -g elakyn@latest)" };
+  if (bin === "/usr/bin/elakyn") return { name: "your system's package manager", how: "paru -Syu elakyn-bin   (or your AUR helper)" };
+}
+
 export async function updateCommand(argv: string[]): Promise<number> {
   const rest = argv.slice(1), inst = loadInstall(), args = ["--update"];
+  const pm = !hasFlag(rest, "--rollback") && managedBy();
+  if (pm) { say(`This copy came from ${pm.name}, so update it there:`); console.log(`\n      ${pm.how}\n`); return 0; }
   if (hasFlag(rest, "--rollback")) return runInstaller(["--rollback"]);
   const ch = flagValue(rest, "--channel");
   if (ch && ch !== "stable" && ch !== "next") { console.log("Channels are stable and next."); return 1; }
