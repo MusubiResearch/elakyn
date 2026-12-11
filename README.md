@@ -5,7 +5,7 @@
 <p align="center">
   <a href="docs/architecture.md"><img src="https://img.shields.io/badge/Docs-architecture%20%C2%B7%20config%20%C2%B7%20security-D8432F?style=for-the-badge" alt="Docs"></a>
   <a href="https://github.com/MusubiResearch/elakyn/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/MusubiResearch/elakyn/ci.yml?style=for-the-badge&label=CI" alt="CI"></a>
-  <a href="https://github.com/MusubiResearch/elakyn/releases"><img src="https://img.shields.io/badge/Release-v0.12.1-ECE9E3?style=for-the-badge" alt="Release"></a>
+  <a href="https://github.com/MusubiResearch/elakyn/releases"><img src="https://img.shields.io/badge/Release-v0.12.2-ECE9E3?style=for-the-badge" alt="Release"></a>
   <a href="https://musubiresearch.com"><img src="https://img.shields.io/badge/Built%20by-Musubi%20Research-10132B?style=for-the-badge" alt="Built by Musubi Research"></a>
 </p>
 
@@ -26,7 +26,7 @@ Bring your own brain: your own key for any OpenAI-compatible or Anthropic API, a
 
 <p align="center"><img src="docs/img/working.png" alt="Kin working in the Elakyn terminal" width="90%"></p>
 
-> **Status: v0.12.1, One Body in progress.** Kin drives fenced Hermes, OpenCode and MCP organs end to end. Expect rough edges and breaking changes.
+> **Status: v0.12.2, One Body in progress.** Kin drives fenced Hermes, OpenCode and MCP organs end to end. Expect rough edges and breaking changes.
 
 ---
 
