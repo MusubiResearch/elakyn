@@ -8,7 +8,7 @@ export const SLASH: Slash[] = [
   { name: "disconnect", hint: "remove a saved provider key", args: "<provider> [label]" },
   { name: "model", hint: "switch the model she thinks with", args: "[name]" }, { name: "theme", hint: "ink (clean) or loom (indigo)", args: "[ink|loom]" }, { name: "new", hint: "start a separate thread", args: "<name>" },
   { name: "resume", hint: "bring back an earlier session" }, { name: "dashboard", hint: "every thread at once" }, { name: "fork", hint: "branch this thread into a peer", args: "[name]" },
-  { name: "rename", hint: "retitle this session", args: "<title>" }, { name: "web", hint: "how she searches the web", args: "[tavily | searxng <url> | off]" }, { name: "status", hint: "what's working and what isn't (add details for more)" },
+  { name: "rename", hint: "retitle this session", args: "<title>" }, { name: "rewind", hint: "undo turns: files and talk go back", args: "[n | undo]" }, { name: "web", hint: "how she searches the web", args: "[tavily | searxng <url> | off]" }, { name: "status", hint: "what's working and what isn't (add details for more)" },
   { name: "goal", hint: "work toward an objective until it's verifiably done", args: "<objective> | status | pause | resume | clear | add <criterion>" },
   { name: "grants", hint: "standing permissions" }, { name: "pool", hint: "what she and her helpers have learned" }, { name: "sandbox", hint: "the fence my tools run in", args: "[workspace|read-only|strict|off]" }, { name: "revoke", hint: "forget standing permissions" },
   { name: "trust", hint: "this folder's trust: see it, answer it, or forget it", args: "[revoke]" }, { name: "skills", hint: "learned and waiting on you" },

@@ -3,7 +3,7 @@
 // (ELAKYN_BASE_URL / ELAKYN_MODEL / ELAKYN_API_KEY pick the model; ELAKYN_MODELS="a,b,c" seeds the model list)
 import { createCliRenderer } from "@opentui/core"; import { join, relative, resolve } from "node:path"; import { readdirSync, readFileSync, statSync } from "node:fs";
 import { App, type Slash } from "./app.ts"; import { applyTheme, palettes, theme } from "./theme.ts"; import { writeFileSync, mkdirSync } from "node:fs";
-import { DiskCore, defaultHome, Goals, GOAL_MAX_TURNS, parseGoal, describeGoal, driveGoal, ModelLoop, Gate, wake, Idle, dreamJob, SkillStore, reflectJob, Pool, poolJob, poolList, loadProfiles, profileOf, tidyJob, prepJob, SessionStore, ago, type Msg,
+import { DiskCore, defaultHome, Goals, GOAL_MAX_TURNS, parseGoal, describeGoal, driveGoal, ModelLoop, Gate, wake, Idle, dreamJob, SkillStore, reflectJob, Pool, poolJob, poolList, loadProfiles, profileOf, tidyJob, prepJob, SessionStore, Rewind, ago, type Msg,
   Accounts, Catalog, defaultKeyring, clean, hasSecret, redactSecrets, modeFrom, describeSandbox, detectSandbox, MODES, type SandboxMode,
   WebAccess, WEB_PROVIDERS, loadWebChoice, saveWebChoice, webKeyId, checkSecret, TrustStore } from "../../kin/src/index.ts";
 import { Body, kinTurn, showStatus, trustQuestion } from "./body.ts"; import { SLASH } from "./commands.ts";
@@ -12,6 +12,7 @@ import { SHORT, VERSION } from "./version.ts"; import { latest, newer } from "./
 
 const argv = process.argv.slice(2);
 const sessions = new SessionStore(process.cwd());
+const rewind = new Rewind(process.cwd(), defaultHome()); // a snapshot before each turn, so /rewind can undo one
 // --unsafe: for this launch only, her tools may start where no OS sandbox exists (fence-first otherwise refuses them)
 const unsafe = argv.includes("--unsafe");
 
@@ -113,6 +114,7 @@ app = new App(r, {
       let name = (arg || `${thread}-fork`).toLowerCase().replace(/[^a-z0-9]+/g, "-"); for (let i = 2; app.threads.includes(name); i++) name = `${thread}-fork-${i}`;
       const nid = sessions.fork(sid(thread), name)!; sessionOf.set(name, nid); const s = sessions.load(nid)!; histories.set(name, [...s.messages]);
       app.restore(name, s.messages, s.title); app.say("note", `Forked from ${thread}. Same memory, separate talk.`); return; }
+    if (cmd === "/rewind") return rewindCmd(arg, thread);
     if (cmd === "/update") { void updateCmd(); return; }
     if (cmd === "/goal") { void goalCmd(arg, thread); return; }
     if (cmd === "/status") return status(arg === "details" || arg === "-d" || arg === "--details", thread);
@@ -138,6 +140,8 @@ app = new App(r, {
 // ---- one turn of talk, yours or a goal's continuation ----
 async function converse(thread: string, said: string, mentions: string[] = []): Promise<string | undefined> {
   const history = hist(thread); core.journal("user.said", { said, thread, mentions }); lastTalk = Date.now(); idle.reset(); app.setStatus({ idle: "awake" });
+  // before her tools can touch anything this turn, snapshot the project (cheap: unchanged files aren't read again)
+  if (!body.why) { try { rewind.snapshot(sid(thread), history.filter(m => m.role === "user").length, said); } catch (e: any) { core.journal("rewind.snapshot-failed", { error: String(e?.message ?? e) }); } }
   history.push({ role: "user", content: said + (await attach(mentions)) }); record(thread, { role: "user", content: said });
   // threads run side by side: each has its own stop button, and replies land in their own thread even if you switch away
   const stop = new AbortController(); stoppers.set(thread, stop); app.busy("thinking", thread);
@@ -153,6 +157,25 @@ async function converse(thread: string, said: string, mentions: string[] = []): 
   } catch (e: any) { if (!stop.signal.aborted) app.say("kin", `I couldn't reach the model (${e.message ?? e}). Set **ELAKYN_BASE_URL** and try again.`, thread).done(); }
   finally { stoppers.delete(thread); app.busy(undefined, thread); refresh(); showAbilities(); }
   return reply;
+}
+
+// ---- /rewind: put the project and the talk back to before a turn (a snapshot each turn; never git) ----
+function rewindCmd(arg: string, thread: string) {
+  if (stoppers.has(thread) || goalRunning.has(thread)) { app.say("note", "I'm still working in this thread. Stop me first, then rewind.", thread); return; }
+  const id = sessionOf.get(thread), turns = id ? rewind.turns(id) : [];
+  const show = (r: { written: string[]; removed: string[] }) => [r.written.length && `${r.written.length} file${r.written.length > 1 ? "s" : ""} restored`, r.removed.length && `${r.removed.length} removed`].filter(Boolean).join(", ") || "no files changed";
+  const reload = () => { const s = sessions.load(id!)!; histories.set(thread, [...s.messages]); app.reload(thread, s.messages, s.title); };
+  if (!id || !turns.length) { app.say("note", rewind.off ? `Rewind is off here: ${rewind.off}.` : "Nothing to rewind yet. I take a snapshot before each turn once my tools are on.", thread); return; }
+  if (arg === "undo") {
+    const r = rewind.undo(id); if (!r.ok) { app.say("note", `Can't undo: ${r.why}.`, thread); return; }
+    sessions.uncut(id); reload(); core.journal("rewind.undo", { thread, ...r }); app.say("note", `Undone: ${show(r)}, and the talk is back.`, thread); return;
+  }
+  if (!arg) { app.say("note", ["Rewind to before a turn: /rewind <n>. Files and talk go back together; /rewind undo puts them back.",
+    ...turns.slice(-10).map(t => `  ${t.turn + 1}  ${ago(t.at)}  ${t.said}`)].join("\n"), thread); return; }
+  const n = Number(arg); if (!Number.isInteger(n) || n < 1) { app.say("note", "Give a turn number from the list: /rewind shows them.", thread); return; }
+  const r = rewind.rewindTo(id, n - 1); if (!r.ok) { app.say("note", `Can't rewind: ${r.why}.`, thread); return; }
+  sessions.cut(id, n - 1); reload(); core.journal("rewind.to", { thread, turn: n - 1, written: r.written.length, removed: r.removed.length });
+  app.say("note", `Back to before turn ${n}: ${show(r)}. Your dependencies, secrets and big files weren't touched. /rewind undo puts it all back.`, thread);
 }
 
 // ---- /goal: a standing objective (the Ralph loop, as in Hermes Agent and Grok Build) ----

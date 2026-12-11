@@ -9,6 +9,7 @@
 | `/disconnect <provider> [label]` | Remove a saved key |
 | `/sandbox [workspace\|read-only\|strict\|off]` | Show or change the fence. Turning it off asks first |
 | `/new`, `/fork`, `/rename`, `/resume`, `/dashboard` | Threads and sessions |
+| `/rewind`, `/rewind <n>`, `/rewind undo` | List turns, put files and talk back to before turn n, undo that |
 | `/grants`, `/revoke` | See and take back standing permissions |
 | `/trust [revoke]` | This folder's trust: see it, be asked again, or forget it (also `elakyn trust --revoke [dir]` in a shell) |
 | `/status [details]` | What's working, what Kin is built on (each open-source part, read live), and with details the tools behind each ability |

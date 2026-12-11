@@ -250,6 +250,12 @@ export class App {
     finally { motion.on = was; } if (title) this.titles.set(thread, title); this.unread.delete(thread); this.thread(thread);
   }
 
+  /** Show a thread again from scratch with these messages (after /rewind). */
+  reload(thread: string, messages: { role: string; content: string }[], title?: string) {
+    const f = this.feeds.get(thread); if (f) for (const c of [...f.getChildren()]) { f.remove(c as any); (c as any).destroyRecursively?.(); }
+    this.restore(thread, messages, title);
+  }
+
   // ---------- messages ----------
   private feed(th: string) { this.ensure(th); return this.feeds.get(th)!; }
   private top(th: string) { return this.feed(th).getChildren?.().length ? 1 : 0; }
