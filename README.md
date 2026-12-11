@@ -38,7 +38,7 @@ Bring your own brain: your own key for any OpenAI-compatible or Anthropic API, a
 curl -fsSL https://elakyn.musubiresearch.com/install.sh | bash
 ```
 
-The installer picks the build for your machine, checks its SHA-256 against the release's `SHASUMS256.txt`, and installs it to `~/.elakyn`. It needs no Bun, Node or git. It adds `~/.elakyn/bin` to your PATH, offers to install `bubblewrap` on Linux (one y/N, never silent), then runs `elakyn setup`. Pin a version with `bash -s 0.10.0`, or see **[docs/install.md](docs/install.md)** for every option.
+The installer picks the build for your machine, checks that the release's `SHASUMS256.txt` is signed by Elakyn's release key (minisign), checks the download's SHA-256 against it, and installs it to `~/.elakyn`. If either check fails, nothing is installed. It needs no Bun, Node or git. It adds `~/.elakyn/bin` to your PATH, offers to install `bubblewrap` on Linux (one y/N, never silent), then runs `elakyn setup`. Pin a version with `bash -s 0.10.0`, or see **[docs/install.md](docs/install.md)** for every option. This is the one way to install for now: no npm, Homebrew or AUR packages.
 
 ### From source
 
@@ -63,11 +63,11 @@ elakyn models           # list the models you can use
 elakyn setup            # name, provider, fence and agents, again any time
 elakyn doctor           # is everything healthy? (--json for scripts)
 elakyn spool add hermes     # install an organ with its own installer, after you say yes
-elakyn update           # newest on your channel (stable or next)
+elakyn update           # newest signed release on your channel (stable or next)
 elakyn --help           # everything else
 ```
 
-Inside, `/connect` adds a provider, `/status` shows what's working and what Kin is built on, `/sandbox` shows or changes the fence, and `ctrl+p` opens everything else.
+Inside, `/connect` adds a provider, `/status` shows what's working and what Kin is built on, `/sandbox` shows or changes the fence, `/rewind <n>` puts the files and the talk back to before turn n (`/rewind undo` reverses it, and it never touches git), and `ctrl+p` opens everything else.
 
 📖 **[Install →](docs/install.md)** · **[Configuration →](docs/configuration.md)** · **[Architecture →](docs/architecture.md)** · **[Security model →](docs/security-model.md)** · **[Roadmap →](docs/roadmap.md)**
 

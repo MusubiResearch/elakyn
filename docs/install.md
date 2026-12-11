@@ -106,6 +106,6 @@ scripts/build-release.sh linux-x64 linux-arm64 # just these
 
 `build-release.sh` runs `bun build --compile` once per build, through `scripts/build-release.ts`. OpenTUI draws with a native library that ships as one npm package per platform. The build embeds the target's own library in the binary (Bun extracts it at run time) and swaps the other platforms' imports for stubs. Packages `bun install` skipped (the musl ones) are fetched from npm and checked against the registry's sha512 before use. Builds that match the build machine are run before they're packed (`--version`, `help`, `doctor --json`).
 
-Upload every `elakyn-*.tar.gz` and `SHASUMS256.txt` to a GitHub release tagged `v<version>`. For the next channel, update the assets on the prerelease tagged `next`. The OpenTUI native library is MIT AND LGPL-2.1-or-later. Its licences ship in `THIRD_PARTY/`, and `OPENTUI_LIB_PATH` lets anyone run Elakyn with their own build of that library.
+Never upload or tag a release by hand. The OpenTUI native library is MIT AND LGPL-2.1-or-later. Its licences ship in `THIRD_PARTY/`, and `OPENTUI_LIB_PATH` lets anyone run Elakyn with their own build of that library.
 
-Not done yet: signing `SHASUMS256.txt` (minisign), and a release workflow in CI.
+Releases are cut by `scripts/release.ts` and published by `.github/workflows/release.yml`, which signs `SHASUMS256.txt` with minisign. See [releasing.md](releasing.md).
