@@ -16,10 +16,32 @@ Elakyn runs other agents on your computer. Assume any spool, model or repository
 2. **The Gate.** Commands, edits outside the project, config that can run code, secret-looking files and network use are asked first. Paths are checked after resolving symlinks.
 3. **Grants.** "Always" is offered only for a plain command with no chaining, pipes or substitutions, and only for one project. You can see and revoke grants with `/grants` and `/revoke`.
 4. **Folder trust.** Kin's tools don't start in a folder until her Gate has asked you once: Allow once (this launch), Always (kept in Kin's own `~/.elakyn/trusted.json`) or Deny (no tools, and no agent process starts). Trust is fingerprinted against the files that make tools run code on their own, so a changed config asks again. `/trust revoke` or `elakyn trust --revoke` forgets it.
-5. **Keys.** Keys go into the system keychain through a hidden field. They never go in argv, chat, the journal, memory or a spool's environment unless that spool needs them. They're bound to their provider's host and redacted from anything written down.
+5. **Keys.** Keys go into the system keychain through a hidden field. They never go in argv, chat, the journal, memory or a spool's environment. They're bound to their provider's host and redacted from anything written down. How a key reaches an agent is under [How keys reach agents](#how-keys-reach-agents).
 6. **Output.** Terminal escape sequences from models and tools are stripped before they reach your screen.
 7. **Journal.** Every effect is written to a hash-chained journal you can verify. A refused spool start is journaled too.
 8. **Install.** The installer checks every download against `SHASUMS256.txt` and refuses on a mismatch. It runs the new binary before switching to it, and it never installs bubblewrap or an agent without asking.
+
+## How keys reach agents
+
+Only Kin holds keys, for her own brain and for every agent's accounts (`elakyn accounts`, `/accounts`). They live in the keychain, or in a 0600 file under `~/.elakyn` with `ELAKYN_KEYRING=file`. Each key is bound to its provider's host when it's saved.
+
+- **Kin's brain.** Kin calls the provider herself, in her own process, with the key in a header. Redirects are refused.
+- **Agents that take "a base URL and a key"** (Hermes Agent's custom provider, OpenCode's provider options). They get a lease on **Kin's key relay** instead of a key. The lease is an address on Kin's loopback (`http://127.0.0.1:<port>/<lease token>/<provider path>`) plus the placeholder `held-by-kin`. For each request, the relay:
+  - checks that the lease exists (a random 128-bit token per agent run, dropped when the run ends)
+  - accepts GET or POST only, and refuses proxy and CONNECT requests and paths that climb
+  - caps the body
+  - drops every auth header, cookie and proxy header the agent sent
+  - adds the active account's key, in the auth header the agent used
+  - sends it over https, and only to the host the key was saved for (plain http only on this machine or a private network)
+  - refuses redirects and streams the answer back
+
+  The key is read from the keychain on every request, so switching accounts is a hot swap. The journal records the agent, provider, host, account name and status, never the key or the lease token.
+- **A helper behind Kin's checkpoint** (no network in the fence) reaches the relay through the checkpoint. The checkpoint lets exactly the relay's `127.0.0.1:<port>` through as the helper's model, so the rest of this machine's loopback stays closed.
+- **What a lease allows.** Any process on this machine that learns a lease's token can use it until the run ends, but only toward that one provider, as that account. It can never read the key. The token is in the agent's own config (Hermes: an owner-only `config.yaml` in its per-run folder; OpenCode: `OPENCODE_CONFIG_CONTENT` in its environment). The key is in neither.
+- **OpenCode on System default** uses its own login from its own state folder. Kin adds nothing and never reads that login.
+- **Agents Kin doesn't drive yet** (Claude Code, Codex CLI, Grok Build) get no key. Their accounts are kept for when they're driven.
+
+`hermesHelper` refuses a keyed model without a lease. `hermesHelper` and `openCode` both refuse an environment value that looks like a key. `Accounts.envFor`, which turned a key into a spool's environment variable, is gone.
 
 ## Not done yet
 

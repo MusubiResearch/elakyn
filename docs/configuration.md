@@ -11,6 +11,7 @@
 | `/new`, `/fork`, `/rename`, `/resume`, `/dashboard` | Threads and sessions |
 | `/agents`, `/agent <name>` | Pick an agent to watch, or open one by name (`/agent hermes`, `/agent opencode`). The view is read-only |
 | `/mcp` | The MCP servers Kin knows: state, tools, and how a call gets there. Read-only |
+| `/accounts` | Each agent's accounts: which one it uses, switch (`enter`) or add one (`a`). See [Accounts](#accounts) |
 | `/rewind`, `/rewind <n>`, `/rewind undo` | List turns, put files and talk back to before turn n, undo that |
 | `/grants`, `/revoke` | See and take back standing permissions |
 | `/trust [revoke]` | This folder's trust: see it, be asked again, or forget it (also `elakyn trust --revoke [dir]` in a shell) |
@@ -75,11 +76,38 @@ The popup never shows a server's arguments or env, only the command's name. MCP 
 | `enter` (or `→`) | Show or hide its tools |
 | `esc` (or `q`) | Close |
 
+## Accounts
+
+Every agent Kin works with can have several accounts, and you pick which one it uses: Kin's brain, Hermes Agent, OpenCode, and any agent you add later with `elakyn spool add`. (The idea is Orca's "AI Provider Accounts".) An account is an API key for one provider from the catalog, such as OpenCode Zen, OpenRouter, Anthropic or OpenAI. Each agent also has **System default**:
+
+| Agent | System default | How a key reaches it |
+|---|---|---|
+| Kin's brain | your `/connect` logins and environment keys | Kin calls the provider herself. The key never leaves her process |
+| Hermes Agent (the helpers behind a hand-off) | Kin's login for the helper's model provider | Through Kin's key relay: Hermes gets a local address and a placeholder key |
+| OpenCode (when it runs as an agent) | OpenCode's own login (`opencode auth login`) | A named account goes through Kin's key relay: OpenCode's config points that provider at a local address with a placeholder key. With System default, Kin adds nothing |
+| Claude Code, Codex CLI, Grok Build | their own login | Kin doesn't drive them yet. Accounts you add are kept for later, and no key is handed to them |
+
+An agent uses its active account whenever it talks to that account's provider. For any other provider it uses System default. Switching takes effect on the agent's next request. Nothing restarts.
+
+Hermes Agent's tools (edit, search, shell, web) and OpenCode's code search use no model, so their accounts only matter for the Hermes helpers and for OpenCode running as an agent. The sidebar shows an agent's active account dimly, next to its name, when it fits.
+
+```sh
+elakyn accounts                                   # every agent, its accounts (last four characters + host), the active one marked
+elakyn accounts add <agent> [provider] [--name n] # the key is typed hidden or piped in, never an argument
+elakyn accounts use <agent> <account|system>      # switch; "system" goes back to System default
+elakyn accounts remove <agent> <account>          # deletes the key from the keychain too
+```
+
+In the app, `/accounts` (or ctrl+p → Accounts) opens the same list. `↑` `↓` pick a row, `enter` makes it active, `a` adds an account for that agent (the key goes in a hidden field) and `esc` closes. Keys are only ever shown as their last four characters, with the host they're bound to.
+
+`elakyn spool add <agent>` offers to add an account once the agent is installed.
+
 ## CLI
 
 ```sh
 elakyn auth login | list | switch | logout
 elakyn models
+elakyn accounts [add <agent> [provider] | use <agent> <account|system> | remove <agent> <account>]
 elakyn setup [--non-interactive] [--name <you>]
 elakyn doctor [--json] [--no-escape-test]
 elakyn spool list | add <opencode|claude|codex|grok|hermes>
@@ -117,6 +145,7 @@ The folder is 0700, and each file is 0600.
 | File | Holds |
 |---|---|
 | `accounts.json` | Which providers you've connected (no keys) |
+| `agent-accounts.json` | Each agent's accounts: name, provider, the host its key is bound to, which one is active (no keys) |
 | `credentials.json` | Keys, only when `ELAKYN_KEYRING=file` |
 | `grants.json`, `trusted.json`, `trusted-at.json`, `trust.json` | Permissions, folders trusted with Always (and when), memory-merge trust |
 | `journal.jsonl` | Every effect, hash-chained |
