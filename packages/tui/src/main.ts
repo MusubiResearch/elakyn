@@ -45,6 +45,8 @@ if (cmd === "--help" || cmd === "-h" || cmd === "help") { console.log(`elakyn ${
   elakyn export <id> [file]   a thread as markdown
   elakyn auth login|list|switch|logout
   elakyn models [provider]
+  elakyn accounts             every agent's accounts (Kin, Hermes Agent, OpenCode, …): which one each uses
+         add <agent> [provider] · use <agent> <account|system> · remove <agent> <account>
 
   elakyn setup                the first-run wizard (runs on its own the first time): name, a brain (local first, or your key), the fence
   elakyn doctor [--json]      what Kin can do right now, then this install; exits 1 if the install needs fixing
@@ -70,6 +72,7 @@ if (cmd === "sessions" || cmd === "export") {
   if (!md) { console.log("No single session matches that id."); exit(1); }
   if (argv[2]) { writeFileSync(argv[2], md!); console.log(`Wrote ${argv[2]}.`); } else console.log(md); exit(0);
 }
+if (cmd === "accounts" || cmd === "account") exit(await (await import("./cli/accounts.ts")).accountsCommand(argv));
 if (cmd === "auth" || cmd === "models") exit(await (await import("./cli/auth.ts")).authCommand(argv));
 if (cmd === "doctor") exit(await (await import("./cli/doctor.ts")).doctorCommand(argv));
 if (cmd === "setup") exit(await (await import("./cli/setup.ts")).setupCommand(argv));

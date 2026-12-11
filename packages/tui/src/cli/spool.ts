@@ -3,6 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { AGENTS, agent, findAgents } from "./agents.ts";
 import { c, mark, say, ttyIO, type IO } from "./term.ts";
+import { offerAccount } from "./accounts.ts";
 
 // env passed explicitly: Bun doesn't hand a child a PATH changed at runtime unless it's given
 const onPath = (bin: string, env: NodeJS.ProcessEnv = process.env) => spawnSync("sh", ["-c", 'command -v "$1"', "sh", bin], { stdio: "ignore", env }).status === 0;
@@ -12,7 +13,8 @@ export function spoolList(): number {
   return 0;
 }
 
-export async function spoolAdd(id: string | undefined, io: IO = ttyIO(), run = (cmd: string) => spawnSync("bash", ["-c", cmd], { stdio: "inherit" }).status ?? 1, env: NodeJS.ProcessEnv = process.env): Promise<number> {
+export async function spoolAdd(id: string | undefined, io: IO = ttyIO(), run = (cmd: string) => spawnSync("bash", ["-c", cmd], { stdio: "inherit" }).status ?? 1, env: NodeJS.ProcessEnv = process.env,
+  /** after it installs: offer to add an account for it (elakyn accounts add); tests pass their own */ offer: (id: string, io: IO) => Promise<void> = (i, x) => offerAccount(i, x)): Promise<number> {
   const a = id ? agent(id) : undefined;
   if (!a) { console.log(`Which one? ${AGENTS.map(x => x.id).join(", ")}\n  elakyn spool add <agent>`); return id ? 1 : 0; }
   const have = findAgents(process.cwd(), env).find(f => f.id === a.id);
@@ -27,6 +29,7 @@ export async function spoolAdd(id: string | undefined, io: IO = ttyIO(), run = (
   const code = run(a.install);
   if (code !== 0) { say(`The ${a.name} installer stopped (exit ${code}). Nothing of mine changed.`); return code; }
   const now = findAgents(process.cwd(), env).find(f => f.id === a.id);
+  if (now?.path) await offer(a.id, io).catch(e => say(`Didn't save an account: ${e?.message ?? e}`));
   say(now?.path ? `${a.name} ${now.version ?? ""} is ready.${a.drives ? ` I use its tools for ${a.drives}.` : " I don't drive it yet; it joins as a part of me in a later release, and /status in the app shows where it stands."}`
     : `${a.name} installed. Open a new terminal so it's on your PATH, then run elakyn doctor.`);
   return 0;
