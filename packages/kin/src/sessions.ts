@@ -8,6 +8,8 @@
 //   {"k":"meta", id, cwd, thread, title, created, parent?}   first line
 //   {"k":"msg", role, content, at}                            each turn
 //   {"k":"title", title, at}                                  renames (last one wins)
+//   {"k":"cut", turns, at}                                    /rewind: keep only the first `turns` user turns
+//   {"k":"uncut", at}                                         /rewind undo: bring back what the last cut dropped
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path"; import { createHash, randomUUID } from "node:crypto";
 import { defaultHome } from "./disk.ts"; import type { Msg } from "./loop.ts";
@@ -40,11 +42,13 @@ export class SessionStore {
   private ids() { return readdirSync(this.dir).filter(f => f.endsWith(".jsonl")).map(f => f.slice(0, -6)); }
 
   load(id: string): Session | undefined {
-    if (!this.has(id)) return; let meta: SessionMeta | undefined; const messages: Msg[] = []; let title = "", updated = 0;
+    if (!this.has(id)) return; let meta: SessionMeta | undefined; let messages: Msg[] = []; let title = "", updated = 0; const dropped: Msg[][] = [];
     for (const line of readFileSync(this.file(id), "utf8").split("\n")) { if (!line) continue; let o: any; try { o = JSON.parse(line); } catch { continue; } // a torn last line never loses the rest
       if (o.k === "meta") { meta = o; title = o.title; updated = o.created; }
       else if (o.k === "msg") { messages.push({ role: o.role, content: o.content }); updated = o.at; }
-      else if (o.k === "title") title = o.title; }
+      else if (o.k === "title") title = o.title;
+      else if (o.k === "cut") { const at = userTurnStart(messages, o.turns); dropped.push(messages.slice(at)); messages = messages.slice(0, at); updated = o.at; }
+      else if (o.k === "uncut") { messages = [...messages, ...(dropped.pop() ?? [])]; updated = o.at; } }
     if (!meta) return; const lastUser = [...messages].reverse().find(m => m.role === "assistant") ?? messages[messages.length - 1];
     return { ...meta, title: title || "untitled", updated, turns: messages.filter(m => m.role === "user").length, preview: (lastUser?.content ?? "").replace(/\s+/g, " ").slice(0, 160), messages };
   }
@@ -60,12 +64,19 @@ export class SessionStore {
     for (const m of s.messages) { if (m.role === "user" && turns !== undefined && ++u > turns) break; this.write(nid, { k: "msg", role: m.role, content: m.content, at: tick() }); }
     return nid;
   }
+  /** /rewind: keep only the first `turns` user turns of the talk (the file stays append-only; uncut() brings it back). */
+  cut(id: string, turns: number) { if (this.has(id)) this.write(id, { k: "cut", turns, at: tick() }); }
+  uncut(id: string) { if (this.has(id)) this.write(id, { k: "uncut", at: tick() }); }
   remove(id: string) { if (this.has(id)) rmSync(this.file(id)); }
   export(id: string): string | undefined {
     const s = this.load(id); if (!s) return;
     return [`# ${s.title}`, "", `_${new Date(s.created).toISOString()} · ${s.cwd} · thread ${s.thread}_`, "",
       ...s.messages.flatMap(m => [m.role === "user" ? "## You" : "## Kin", "", m.content, ""])].join("\n");
   }
+}
+/** Where the user turn number `turns` (0-based) starts; the whole length when there are fewer turns. */
+export function userTurnStart(messages: Msg[], turns: number): number {
+  let u = 0; for (let i = 0; i < messages.length; i++) if (messages[i].role === "user" && u++ === turns) return i; return messages.length;
 }
 // strictly increasing timestamps, so "newest first" never ties when two writes land in the same millisecond
 let lastTick = 0; const tick = () => (lastTick = Math.max(Date.now(), lastTick + 1));
