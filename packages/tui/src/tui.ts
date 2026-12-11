@@ -6,7 +6,7 @@ import { App, type Slash } from "./app.ts"; import { applyTheme, palettes, theme
 import { DiskCore, defaultHome, Goals, GOAL_MAX_TURNS, parseGoal, describeGoal, driveGoal, ModelLoop, Gate, wake, Idle, dreamJob, SkillStore, reflectJob, Pool, poolJob, poolList, loadProfiles, profileOf, tidyJob, prepJob, SessionStore, Rewind, ago, type Msg,
   Accounts, Catalog, defaultKeyring, clean, hasSecret, redactSecrets, modeFrom, describeSandbox, detectSandbox, MODES, type SandboxMode,
   WebAccess, WEB_PROVIDERS, loadWebChoice, saveWebChoice, webKeyId, checkSecret, TrustStore } from "../../kin/src/index.ts";
-import { Body, kinTurn, showStatus, trustQuestion } from "./body.ts"; import { SLASH } from "./commands.ts";
+import { Body, kinTurn, showStatus, trustQuestion, stepThread, toolLabel, toolSummary } from "./body.ts"; import { stepVia, type OrganStep } from "../../kin/src/index.ts"; import type { AgentStepHandle } from "./app.ts"; import { SLASH } from "./commands.ts";
 import { realpathSync } from "node:fs";
 import { SHORT, VERSION } from "./version.ts"; import { latest, newer } from "./cli/latest.ts";
 
@@ -54,6 +54,14 @@ const body = new Body({ core, gate, cwd: process.cwd(), home: defaultHome(), key
 const toolsOff = () => process.env.ELAKYN_TOOLS === "off" ? "tools are off for this launch (ELAKYN_TOOLS=off)"
   : prefs.control?.hermes === false ? "tools are off: you chose in setup not to let me use Hermes Agent's tools" : undefined;
 body.why = toolsOff();
+// the sidebar's agents: each step an organ starts turns its row to working (with what and in which thread) until it ends
+const watching = new Map<number, AgentStepHandle>();
+body.onStep = (e: OrganStep) => {
+  if (e.kind === "start") { const { label, detail } = toolLabel(e.tool, e.args); watching.set(e.id, app.agentStep(e.organ, { label, detail: redactSecrets(detail), tool: e.tool, thread: stepThread.get(e.tag as object) })); return; }
+  const h = watching.get(e.id); watching.delete(e.id); if (!h) return;
+  const v = toolSummary(e.tool, { ok: e.ok, text: e.text, entry: e.entry }); if (v.output) h.output(v.output);
+  h.done(v.ok, e.broke ? "stopped mid-call" : v.summary, stepVia(e.entry), e.ms); if (e.broke) showAbilities();
+};
 let lastTalk = Date.now(), last: { prompt: string; output: string } | null = null; const stoppers = new Map<string, AbortController>();
 // each thread is a saved session; the session is created on the first thing you say in it
 const sessionOf = new Map<string, string>();
@@ -108,6 +116,9 @@ app = new App(r, {
     if ((cmd === "/new" || cmd === "/thread") && arg) return app.thread(arg.toLowerCase().replace(/[^a-z0-9]+/g, "-"));
     if (cmd === "/resume") return app.resume();
     if (cmd === "/dashboard" || cmd === "/sessions") return app.openDash();
+    if (cmd === "/agents" || (cmd === "/agent" && !arg)) return app.agentsMenu();
+    if (cmd === "/mcp") return openMcp();
+    if (cmd === "/agent") { if (!app.openAgent(arg)) app.say("note", `No agent called ${arg}. /agents lists them.`, thread); return; }
     if (cmd === "/rename" && arg) { sessions.rename(sid(thread), arg); app.setTitle(thread, arg); app.say("note", `Renamed to “${arg}”.`); return; }
     if (cmd === "/fork") { // a peer thread that starts from a copy of this talk; her memory stays one
       if (!histories.get(thread)?.length) { app.say("note", "Nothing to fork yet."); return; }
@@ -309,7 +320,9 @@ async function trustCmd(arg: string) {
 
 // ---- /status: what's working and what isn't, by ability, from live checks. The rows never name the parts underneath;
 // /status details adds which part provides each ability.
-const showAbilities = () => app.setAbilities(body.summary());
+const showAbilities = () => { app.setAbilities(body.summary()); body.refreshParts(); if (app.mcpOpen) app.setMcp(body.mcp()); app.setAgents(body.agents(), body.why && !body.registry && toolsOff() ? "off for this launch" : "start on first use"); };
+// ---- /mcp: the MCP servers Kin knows, their tools, and the route a call takes (read-only popup)
+const openMcp = () => { body.refreshParts(); app.setMcp(body.mcp()); app.openMcp(); };
 const status = (details: boolean, thread: string) => showStatus({ app, thread, body, loop, gate, core, home: defaultHome(), keyring, sandbox: sandboxMode, unsafe, details });
 process.on("exit", () => { body.registry?.stop().catch(() => {}); });
 
@@ -328,6 +341,8 @@ app.setCommands([
   { name: "Toggle sidebar", hint: "ctrl+b", run: () => app.toggleSidebar() },
   { name: "Resume a session", hint: "ctrl+r", run: () => app.resume() },
   { name: "Dashboard", hint: "ctrl+\\  every thread at once", run: () => app.openDash() },
+  { name: "Agents", hint: "who's working on what · watch one, read-only · /agents", run: () => app.agentsMenu() },
+  { name: "MCP servers", hint: "what's connected, its tools, and how a call gets there · /mcp", run: () => openMcp() },
   { name: "Verify journal", hint: "check the hash chain", run: () => note(core.verifyJournal() ? "Journal intact." : "Journal was altered!") },
   ...(Object.keys(palettes)).map(n => ({ name: `Theme: ${n}`, hint: n === theme.name ? "current ✓" : n === "ink" ? "clean neutrals, madder glow · next launch" : "indigo night · next launch", run: () => { saveTheme(n); note(`Saved ${n}. It takes over next launch.`); } })),
   { name: "Quit", hint: "/quit", run: quit },

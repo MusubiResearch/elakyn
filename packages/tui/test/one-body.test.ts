@@ -11,8 +11,9 @@ import { startMockModel } from "../../kin/test/mock-model.ts";
 process.env.NO_PROXY = "127.0.0.1,localhost,::1";
 const ORGANS = /hermes|opencode|openclaw|spools?\b/i;
 const tick = (ms = 30) => new Promise(r => setTimeout(r, ms));
-/** The ability rows of a status card: everything above its "Built on" section. */
-const rowsPart = (f: string) => f.split("Built on")[0];
+/** The ability rows of a status card: everything above its "Built on" section, right of the sidebar. The sidebar's agents
+ *  section names the agents on purpose (who is working on what); the ability rows and "can do" never do. */
+const rowsPart = (f: string) => f.split("Built on")[0].split("\n").map(l => l.includes("│") ? l.slice(l.indexOf("│") + 1) : l).join("\n");
 let python: string | undefined; try { python = findHermesPython("/"); } catch {}
 const canRun = !!python && detectSandbox().backend !== "none";
 

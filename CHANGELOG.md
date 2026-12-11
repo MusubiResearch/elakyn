@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Agents at a glance.** The sidebar has an **agents** section: Hermes Agent and OpenCode (and the Hermes helpers behind a hand-off), each with one short line on what it's doing right now (`run npm test`, with its thread when that fits), or idle, down or not installed. Click one twice (or double-click), or use `/agents` or `/agent <name>`, to watch it work in its own view: every step this launch with its thread, time, fence, journal number and cleaned output. The view is read-only; Kin still holds the keys and every permission goes through her Gate. `esc` goes back. The dashboard names the agent running a working thread's step.
+- **`/mcp`.** A read-only popup (also ctrl+p → MCP servers) of every MCP server in `~/.elakyn/mcp.json`: up, down (with the fix) or not started, its tools, `calling <tool>` while one runs, and the route a call takes (`via Kin · fenced (bwrap) · no network · through the Gate`). It never shows a server's arguments or env.
+
 ## 0.12.3 (2026-12-11)
 
 - **Rewind.** Before each turn Kin snapshots the project, and `/rewind <n>` puts the files and the talk back to before turn n. `/rewind undo` reverses that. It never runs git: each file's content is stored once under `~/.elakyn/rewind`, and unchanged files aren't read again. Dependencies, build output, secrets (`.env`, keys), symlinks and files over 2 MB are never snapshotted or touched.

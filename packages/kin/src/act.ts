@@ -53,8 +53,10 @@ export async function act(o: { brain: Brain; messages: ChatMessage[]; registry: 
     catch { o.core.journal("act.bad-args", { tool: c.name }); return "Those arguments weren't a JSON object, so nothing ran. Try again with valid JSON."; }
     const view = o.registry.tools().find(t => t.name === c.name);
     if (!view || (o.capabilities && !o.capabilities.includes(view.capability))) { o.core.journal("act.unknown-tool", { tool: c.name }); return `There's no tool called ${c.name}. Use one of the tools you were given.`; }
-    const done = ev.onTool?.({ id: c.id, name: c.name, args, capability: view.capability });
-    const res = await o.registry.call(c.name, args, { capability: view.capability, signal: o.signal });
+    const step: ToolStep = { id: c.id, name: c.name, args, capability: view.capability };
+    const done = ev.onTool?.(step);
+    // the step itself is the tag: a watcher of the registry (the agent view) can tell which turn ran it
+    const res = await o.registry.call(c.name, args, { capability: view.capability, signal: o.signal, tag: step });
     done?.(res);
     o.core.journal("act.tool", { tool: c.name, capability: view.capability, ok: res.ok, denied: !!res.denied });
     const text = res.text.length > MAX_RESULT ? res.text.slice(0, MAX_RESULT) + `\n[cut: ${res.text.length - MAX_RESULT} more characters]` : res.text;

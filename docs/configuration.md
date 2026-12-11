@@ -9,6 +9,8 @@
 | `/disconnect <provider> [label]` | Remove a saved key |
 | `/sandbox [workspace\|read-only\|strict\|off]` | Show or change the fence. Turning it off asks first |
 | `/new`, `/fork`, `/rename`, `/resume`, `/dashboard` | Threads and sessions |
+| `/agents`, `/agent <name>` | Pick an agent to watch, or open one by name (`/agent hermes`, `/agent opencode`). The view is read-only |
+| `/mcp` | The MCP servers Kin knows: state, tools, and how a call gets there. Read-only |
 | `/rewind`, `/rewind <n>`, `/rewind undo` | List turns, put files and talk back to before turn n, undo that |
 | `/grants`, `/revoke` | See and take back standing permissions |
 | `/trust [revoke]` | This folder's trust: see it, be asked again, or forget it (also `elakyn trust --revoke [dir]` in a shell) |
@@ -29,6 +31,49 @@
 | `ctrl+t` | Pin or unpin (saved per folder) |
 | `o` `a` `d` | Allow once, always or deny a thread that's waiting on you |
 | `esc` | Clear the box, then close |
+
+## Agents
+
+The sidebar's **agents** section lists the coding agents Kin drives: Hermes Agent, OpenCode, and the Hermes helpers behind a hand-off. MCP servers and language servers aren't agents, so they aren't listed here (`/mcp` shows the MCP servers). Agents appear once her tools have started (on first use).
+
+| Mark | Means |
+|---|---|
+| spinner, then one short line (`run npm test`, or `run ls · main` when the thread fits) | Working: it is running one of Kin's steps right now. The line is cut to the sidebar with `…` |
+| `●` | Idle: up, nothing running (no second line) |
+| `○` with `down` | It was started and isn't answering |
+| `○` with `not installed` | Kin looked for it and didn't find it (`elakyn spool add <agent>` installs one) |
+| `·` with `off` | Tools are off for this launch |
+
+The state comes from the steps themselves (each one starts after the Gate allows it and ends when the agent answers), and from the same checks `/status` runs.
+
+| Key | What it does |
+|---|---|
+| click, then click again (or double-click) | Open that agent's view |
+| `/agents` or ctrl+p → Agents | Pick one from a list, then `enter` |
+| `↑` `↓`, `pgup` `pgdn` | Scroll the view |
+| `esc` (or `q`) | Back to Kin |
+| `ctrl+\` | Leave the view for the dashboard |
+
+The view shows each step this launch: what ran, in which thread, how long it took, its fence and journal number, and what it printed (cleaned, secrets removed). Output appears when the agent answers, since agents reply once per step. You only watch: nothing you type reaches the agent, and every permission still goes through Kin's Gate. A Gate question closes the view so you can answer it. The dashboard also names the agent running a working thread's step.
+
+## MCP servers
+
+`/mcp` (or ctrl+p → MCP servers) opens a read-only popup of every MCP server in `~/.elakyn/mcp.json`:
+
+- its state: `up`, `down` (with why and one line on the fix), `not started` (they start with Kin's tools, on first use) or `off`
+- how many tools it serves; `enter` lists them with the server's own one-line description
+- the route a call takes, for example `via Kin · fenced (bwrap) · no network · through the Gate`
+- `calling <tool>` while one of its calls is running
+
+The route is what the code does. Kin's own MCP client starts each server over stdio inside her fence, with no network unless its entry names a checkpoint profile (then `network via Kin's checkpoint (locked)`, and every request goes through her checkpoint). Every call goes through the registry, which asks the Gate first, and the output comes back cleaned with secrets removed. No MCP server reaches Kin through Hermes Agent or OpenCode: she starts Hermes Agent's tools without its MCP support, uses only OpenCode's code search, and starts helpers with no MCP servers. If Hermes Agent's or OpenCode's own config lists MCP servers, `/mcp` names them (names only) and says Kin doesn't use them.
+
+The popup never shows a server's arguments or env, only the command's name. MCP steps still show as rows in the chat as before.
+
+| Key | What it does |
+|---|---|
+| `↑` `↓` | Pick a server |
+| `enter` (or `→`) | Show or hide its tools |
+| `esc` (or `q`) | Close |
 
 ## CLI
 
