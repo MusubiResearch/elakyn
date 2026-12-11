@@ -25,3 +25,12 @@ test("enter runs a command whose arguments are optional; a required one complete
   t.mockInput.pressEnter(); await tick(); expect(got.length).toBe(1); expect(app.composer.text).toBe("/rename "); // completed, waiting for the title
   app.stop(); await t.dispose();
 });
+
+test("setup's name question takes a name, not a sentence", async () => {
+  const { checkName } = await import("../src/cli/setup.ts");
+  expect(checkName("Ada").name).toBe("Ada"); expect(checkName("  Pablo  Navarro ").name).toBe("Pablo Navarro"); expect(checkName("J.R. Smith").name).toBe("J.R. Smith");
+  expect(checkName("Mary-Jane O'Neil").name).toBe("Mary-Jane O'Neil");
+  const pasted = "The test in this project fails. Find the bug, fix it, run npm test and tell me what you changed";
+  expect(checkName(pasted).name).toBeUndefined(); expect(checkName(pasted).why).toMatch(/short name/);
+  expect(checkName("x".repeat(41)).name).toBeUndefined(); expect(checkName("fix the bug!").name).toBeUndefined(); expect(checkName("Run it. Now").name).toBeUndefined();
+});
