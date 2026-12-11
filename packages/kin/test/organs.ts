@@ -117,6 +117,22 @@ a.alive = false; await reg.health(); assert.deepEqual(reg.tools(), []); assert.e
   assert.throws(() => findHermesPython(d, { PATH: d }), /inside this project/, "a hermes inside the project is refused");
   rmSync(d, { recursive: true, force: true }); }
 
+// ---- watching: each step that runs is heard as it starts and ends, with its organ, its tag and its cleaned output.
+// A denied step never starts; a broken organ ends its step with broke; a watcher that throws changes nothing.
+{ const w = new FakeOrgan("watched", [{ name: "look", capability: "search" }, { name: "touch", capability: "shell", effects: x => [{ t: "exec", cmd: String(x.cmd) }] }]);
+  const r4 = new OrganRegistry({ core, gate, cwd: "/ws", askTrust: false }); r4.add(w); r4.add(gone2()); await r4.start();
+  const heard: any[] = []; const stop = r4.watch(e => heard.push(e)); r4.watch(() => { throw new Error("a bad watcher"); });
+  const tag = { thread: "main" }; const ok = await r4.call("look", { q: 1 }, { tag });
+  assert.equal(ok.ok, true); assert.deepEqual(heard.map(e => e.kind), ["start", "end"]);
+  assert.equal(heard[0].organ, "watched"); assert.equal(heard[0].tool, "look"); assert.equal(heard[0].tag, tag); assert.deepEqual(heard[0].args, { q: 1 });
+  assert.equal(heard[1].id, heard[0].id); assert.equal(heard[1].entry.seq, ok.entry!.seq, "the end carries the journal entry the row shows");
+  assert.ok(!heard[1].text.includes("\x1b") && !heard[1].text.includes("sk-aaaa"), "output is cleaned and redacted before anyone hears it");
+  heard.length = 0; answers.push("deny"); const no = await r4.call("touch", { cmd: "rm -rf /tmp/x" }); assert.equal(no.denied, true); assert.equal(heard.length, 0, "a denied step never starts");
+  w.throwOnCall = true; await r4.call("look", {}); assert.deepEqual(heard.map(e => e.kind), ["start", "end"]); assert.equal(heard[1].broke, true); assert.equal(heard[1].ok, false);
+  const parts = r4.parts(); assert.deepEqual(parts.map(p => p.id), ["watched", "gone2"]); assert.equal(parts[0].up, false); assert.equal(parts[1].up, false); assert.match(parts[1].why, /isn't installed/);
+  stop(); heard.length = 0; w.throwOnCall = false; await r4.health(); await r4.call("look", {}); assert.equal(heard.length, 0, "stopped watching"); await r4.stop(); }
+function gone2() { const g = new FakeOrgan("gone2", [{ name: "draw", capability: "media" }]); g.failStart = true; return g; }
+
 // every decision and call is in the journal, and the chain holds
 const kinds = core.read().map(e => e.kind);
 for (const k of ["organ.up", "organ.down", "organ.call", "organ.denied", "organ.refused", "organ.unavailable", "gate.asked"]) assert.ok(kinds.includes(k), k);

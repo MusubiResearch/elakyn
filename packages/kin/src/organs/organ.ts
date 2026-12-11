@@ -42,8 +42,8 @@ export interface OrganHealth {
 }
 
 export interface Organ {
-  /** Internal id for the journal and the provenance views (/status, an expanded tool row). Never used to route, and
-   *  never in the chat text or the sidebar. */
+  /** Internal id for the journal and the provenance views (/status, an expanded tool row, the sidebar's agents and the
+   *  read-only agent view). Never used to route, and never in the chat text: the model never learns which organ ran. */
   readonly id: string;
   /** The fence it was started in, once started: which sandbox and mode. Recorded in the journal with every call. */
   readonly fence?: { backend: string; mode: string };

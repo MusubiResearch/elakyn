@@ -15,6 +15,16 @@ export interface CallResult { ok: boolean; text: string; capability?: Capability
 /** One tool as it stands, with the part behind it: for the details view only, never for the model. */
 export interface ToolDetail { organ: string; name: string; capability: Capability; audit?: "keep" | "adapt"; note?: string }
 
+/** A step as it happens, for the terminal app's agent view: which organ ran which tool, from the moment it starts (after
+ *  the Gate said yes) to the moment it ends. tag is whatever the caller passed to call() (act passes its ToolStep), so a
+ *  watcher can tell which turn a step belongs to. text is the organ's output, cleaned and with secrets removed, exactly as
+ *  call() returns it. Watching is read-only: nothing a watcher does reaches the organ or the Gate. */
+export type OrganStep =
+  | { kind: "start"; id: number; organ: string; tool: string; capability: Capability; args: Record<string, unknown>; tag?: unknown; at: number }
+  | { kind: "end"; id: number; organ: string; tool: string; capability: Capability; ok: boolean; ms: number; text: string; entry?: Entry; tag?: unknown; broke?: boolean };
+/** One organ as the agent list shows it: up (its tools are live) or down, why, and its fence. */
+export interface OrganPart { id: string; up: boolean; why: string; fenced: boolean; fence?: { backend: string; mode: string }; tools: string[] }
+
 interface Slot { organ: Organ; rank: Partial<Record<Capability, number>>; order: number; up: boolean; health: OrganHealth; tools: OrganTool[];
   /** it came up once this launch (so the folder was trusted and its fence held): only such an organ is restarted */ wasUp: boolean; restarts: number }
 const down = (why: string): OrganHealth => ({ ok: false, fenced: false, why, tools: [] });
@@ -23,7 +33,7 @@ const MAX_OUT = 100_000;
 export const MAX_RESTARTS = 3;
 
 export class OrganRegistry {
-  private slots: Slot[] = []; private core: CoreBridge; private gate: Gate; private cwd: string; private askTrust: boolean;
+  private slots: Slot[] = []; private watchers = new Set<(e: OrganStep) => void>(); private stepSeq = 0; private core: CoreBridge; private gate: Gate; private cwd: string; private askTrust: boolean;
   /** askTrust (default true): the Gate's folder-trust question comes before any organ starts. Only unit tests of other
    *  behaviour turn it off. */
   constructor(o: { core: CoreBridge; gate: Gate; cwd: string; askTrust?: boolean }) { this.core = o.core; this.gate = o.gate; this.cwd = o.cwd; this.askTrust = o.askTrust ?? true; }
@@ -44,6 +54,14 @@ export class OrganRegistry {
       this.core.journal("organ.untrusted", { dir: this.cwd, organs: this.slots.map(s => s.organ.id), asked: !o.quiet }); return;
     }
     await Promise.all(this.slots.map(s => this.bring(s)));
+  }
+  /** Hear every step as it starts and ends (see OrganStep). Returns a function that stops listening. A watcher that
+   *  throws is ignored: watching never changes what runs. */
+  watch(fn: (e: OrganStep) => void): () => void { this.watchers.add(fn); return () => { this.watchers.delete(fn); }; }
+  private emit(e: OrganStep) { for (const w of this.watchers) { try { w(e); } catch {} } }
+  /** Every organ here, up or not, in the order added: for the agent list. */
+  parts(): OrganPart[] {
+    return this.slots.map(s => ({ id: s.organ.id, up: s.up, why: s.health.why, fenced: s.health.fenced, fence: s.organ.fence, tools: s.tools.map(t => t.name) }));
   }
   /** Is an organ with this id here (running or not)? */
   has(id: string) { return this.slots.some(s => s.organ.id === id); }
@@ -103,7 +121,7 @@ export class OrganRegistry {
   weaker(): { organ: string; why: string }[] { return this.slots.filter(s => !s.up).map(s => ({ organ: s.organ.id, why: s.health.why })); }
 
   /** The only way to run an organ's tool. Gate first, then the organ, inside its fence. */
-  async call(name: string, args: Record<string, unknown> = {}, o: { capability?: Capability; signal?: AbortSignal } = {}): Promise<CallResult> {
+  async call(name: string, args: Record<string, unknown> = {}, o: { capability?: Capability; signal?: AbortSignal; /** passed back on watch() events */ tag?: unknown } = {}): Promise<CallResult> {
     for (const s of this.slots) if (!s.up && s.wasUp) await this.revive(s); // one that stopped since the last call starts again
     const cands: { slot: Slot; tool: OrganTool }[] = [];
     for (const c of o.capability ? [o.capability] : CAPABILITIES) for (const org of this.route(c)) {
@@ -119,18 +137,21 @@ export class OrganRegistry {
       const entry = this.core.journal("organ.denied", { tool: name, effect: e }); return { ok: false, denied: true, capability: tool.capability, text: "Not allowed, so I left it alone.", entry }; }
     for (const { slot } of cands) {
       if (!slot.up) continue;
+      const sid = ++this.stepSeq, t0 = performance.now(), organ = slot.organ.id;
+      this.emit({ kind: "start", id: sid, organ, tool: name, capability: tool.capability, args: plan.args, tag: o.tag, at: Date.now() });
       try {
-        const t0 = performance.now();
         const r = await slot.organ.call_tool(name, plan.args, o.signal);
         const ms = Math.round(performance.now() - t0);
         const text = redactSecrets(clean(r.text)).slice(0, MAX_OUT);
         const f = slot.organ.fence; // which fence it ran in, as the organ was started (bwrap, seatbelt, or none)
         const entry = this.core.journal("organ.call", { organ: slot.organ.id, tool: name, capability: tool.capability, ok: r.ok, chars: text.length, fenced: slot.health.fenced,
           backend: f?.backend ?? (slot.health.fenced ? "unknown" : "none"), mode: f?.mode, ms });
+        this.emit({ kind: "end", id: sid, organ, tool: name, capability: tool.capability, ok: r.ok, ms, text, entry, tag: o.tag });
         return { ok: r.ok, text, capability: tool.capability, entry };
       } catch (e: any) { // the organ broke mid-call: it goes down, and the next one that offers this tool gets a turn
         slot.up = false; slot.tools = []; slot.health = down(String(e?.message ?? e).split("\n")[0].slice(0, 300));
-        this.core.journal("organ.down", { organ: slot.organ.id, tool: name, why: slot.health.why });
+        const entry = this.core.journal("organ.down", { organ: slot.organ.id, tool: name, why: slot.health.why });
+        this.emit({ kind: "end", id: sid, organ, tool: name, capability: tool.capability, ok: false, ms: Math.round(performance.now() - t0), text: redactSecrets(clean(slot.health.why)), entry, tag: o.tag, broke: true });
       }
     }
     // It starts again on the next call (revive), but this call isn't run again: it may have done part of its work.

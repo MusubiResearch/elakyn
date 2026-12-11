@@ -18,7 +18,7 @@ import { detect, type Backend } from "./sandbox.ts";
 
 /** Display names for organ ids. A name is identity, not a live value; everything said about the part is read live. */
 export const PART_NAMES: Record<string, string> = { hermes: "Hermes Agent", opencode: "OpenCode" };
-export const nameOf = (id: string) => PART_NAMES[id] ?? id;
+export const nameOf = (id: string) => PART_NAMES[id] ?? (id.startsWith("mcp:") ? `${id.slice(4)} (MCP)` : id.startsWith("lsp:") ? `${id.slice(4)} language server` : id);
 
 const read = (p: string) => { try { return readFileSync(p, "utf8"); } catch { return undefined; } };
 const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
