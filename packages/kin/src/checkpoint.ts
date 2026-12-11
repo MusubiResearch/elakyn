@@ -40,9 +40,13 @@ const isIp = (h: string) => /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || h.includes(":")
 
 export type Verdict = { allow: true; why: string; flag?: "amber" } | { allow: false; why: string; flag: "red" | "amber" };
 /** Should this host be let through for this job? */
-export function decide(host: string, o: { profile: NetProfile; model: string[]; allow?: string[] }): Verdict {
-  const h = host.toLowerCase(), r = red(h), model = o.model.map(m => m.toLowerCase());
-  if (model.includes(h)) return { allow: true, why: "the helper's model" };
+/** Is host (and port) one of the job's model entries? An entry is a host ("api.openai.com"), or a host and port
+ *  ("127.0.0.1:41234") that matches only that port: Kin's key relay is named that way, so the rest of this machine's
+ *  loopback stays closed. */
+export const isModelHost = (host: string, port: number | undefined, model: string[]) => { const h = host.toLowerCase(), m = model.map(x => x.toLowerCase()); return m.includes(h) || (port !== undefined && m.includes(`${h}:${port}`)); };
+export function decide(host: string, o: { profile: NetProfile; model: string[]; allow?: string[] }, port?: number): Verdict {
+  const h = host.toLowerCase(), r = red(h);
+  if (isModelHost(h, port, o.model)) return { allow: true, why: "the helper's model" };
   if (r) return { allow: false, why: r, flag: "red" };
   if (o.profile === "locked") return { allow: false, why: "locked: only the model or the hosts you allowed may be reached", flag: "amber" };
   const list = [...NEIGHBORHOOD, ...(o.allow ?? [])].map(x => x.toLowerCase());
@@ -99,9 +103,9 @@ export class Checkpoint {
       try { if (method === "CONNECT") { const i = target.lastIndexOf(":"); host = target.slice(0, i).replace(/^\[|\]$/g, ""); port = Number(target.slice(i + 1)) || 443; path = ""; }
         else { const u = new URL(target); host = u.hostname.replace(/^\[|\]$/g, ""); port = Number(u.port) || 80; path = u.pathname + u.search; } }
       catch { c.end("HTTP/1.1 400 Bad Request\r\n\r\n"); return; }
-      const v = decide(host, this.o), notes: string[] = [];
+      const v = decide(host, this.o, port), notes: string[] = [];
       // a key may go to the model it belongs to, in its Authorization header; in a body, or to any other host, it's a leak
-      const toModel = this.o.model.map(x => x.toLowerCase()).includes(host.toLowerCase());
+      const toModel = isModelHost(host, port, this.o.model);
       if (method !== "CONNECT") { const body = rest.toString("utf8"); if (hasSecret(body) || (!toModel && hasSecret(text))) notes.push("a key or token was in the request");
         const p = toModel ? [] : poison(body); if (p.length) notes.push(`request text aimed at an AI: ${p.join("; ")}`); }
       const blockedByNotes = notes.some(n => n.startsWith("a key"));
