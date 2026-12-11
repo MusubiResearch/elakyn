@@ -34,3 +34,24 @@ test("setup's name question takes a name, not a sentence", async () => {
   expect(checkName(pasted).name).toBeUndefined(); expect(checkName(pasted).why).toMatch(/short name/);
   expect(checkName("x".repeat(41)).name).toBeUndefined(); expect(checkName("fix the bug!").name).toBeUndefined(); expect(checkName("Run it. Now").name).toBeUndefined();
 });
+
+test("an agent that is ready but never ran gets the quiet idle dot, not one that reads as working", async () => {
+  const t = await createTestRenderer({ width: 120, height: 34 }); const app = new App(t.renderer, { onSubmit: () => {} });
+  app.setAgents([{ id: "opencode", name: "OpenCode", state: "up" }]); await t.flush();
+  const row = () => t.captureCharFrame().split("\n").find(l => l.includes("OpenCode"))!;
+  expect(app.agentState("opencode")).toBe("idle");
+  expect(row()).toContain("· OpenCode"); expect(row()).not.toContain("●"); // the "can do" idle dot
+  expect((app.agentDot("opencode") as any).text).toBe("·");
+  const s = app.agentStep("opencode", { label: "search", detail: "TODO" }); await t.flush();
+  expect(app.agentState("opencode")).toBe("working"); expect(row()).not.toContain("· OpenCode"); // the spinner while it works
+  s.done(true, "3 matches"); await t.flush();
+  expect(row()).toContain("● OpenCode"); // worked this launch and idle now
+  app.openAgent("opencode"); await t.flush(); expect(t.captureCharFrame()).toContain("● idle");
+  app.stop(); await t.dispose();
+});
+
+test("the agent view of one that never ran says it's ready, not idle-and-green", async () => {
+  const t = await createTestRenderer({ width: 120, height: 34 }); const app = new App(t.renderer, { onSubmit: () => {} });
+  app.setAgents([{ id: "opencode", name: "OpenCode", state: "up" }]); app.openAgent("opencode"); await t.flush();
+  expect(t.captureCharFrame()).toContain("ready, hasn't run yet"); app.stop(); await t.dispose();
+});
