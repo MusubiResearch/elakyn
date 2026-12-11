@@ -9,9 +9,11 @@
   <a href="https://musubiresearch.com"><img src="https://img.shields.io/badge/Built%20by-Musubi%20Research-10132B?style=for-the-badge" alt="Built by Musubi Research"></a>
 </p>
 
-**One assistant. One body. Built by [Musubi Research](https://musubiresearch.com).** Elakyn (EL-uh-kin) gives you one calm terminal with one companion in it: **Kin**. You talk only to her, and you give permission only to her. Underneath, she drives open-source agents as her organs, Hermes Agent and OpenCode today, plus any MCP servers you add, and calls their tools through one Gate inside an OS fence. Nothing is hidden: `/status` shows what's working, what each ability is built on, and every step can show which part ran it.
+**One assistant. One body. Built by [Musubi Research](https://musubiresearch.com).**
 
-Bring your own brain: your own key for any OpenAI-compatible or Anthropic API, a free or local model like Ollama, or an optional Musubi plan later. No lock-in, and no account required.
+Elakyn (EL-uh-kin) is a terminal coding environment with a single assistant, **Kin**. You talk to Kin and grant permissions to Kin alone. Underneath, Kin drives open-source agents as her organs (Hermes Agent and OpenCode today, plus any MCP servers you add) and calls their tools through one Gate inside an OS-level sandbox. Every step is visible: `/status` reports what is working and what each ability is built on, and each tool call shows which part ran it.
+
+Bring your own model: any OpenAI-compatible or Anthropic API key, or a free or local model such as Ollama. No account is required, and there is no lock-in.
 
 <table>
 <tr><td><b>One body</b></td><td>Kin routes each tool call by ability: edit, search, shell, web. Hermes Agent (MIT) does the work today, fenced and loop-free, and keeps 4 of its 60 tools, adapts 4 and drops 52. There are no per-agent commands to learn.</td></tr>
@@ -21,12 +23,14 @@ Bring your own brain: your own key for any OpenAI-compatible or Anthropic API, a
 <tr><td><b>A real terminal app</b></td><td>Multiline composer, <code>/</code> and <code>@</code> menus, streaming markdown, inline diffs, approval cards, a plan strip, and esc to stop.</td></tr>
 <tr><td><b>Parallel threads</b></td><td>Run threads side by side. Sessions save as you go, and you can resume, fork, rename, search or export them. A dashboard (<code>ctrl+\</code>) shows everything at once: pin, search, and answer approvals right there.</td></tr>
 <tr><td><b>Your keys stay yours</b></td><td>Keys stay with Kin, bound to their provider's host. Web search goes through a relay where Kin adds the key, so organs never see it. Keys never appear in argv, chat, the journal or an organ's environment.</td></tr>
+<tr><td><b>Rewind</b></td><td>Kin snapshots the project before each turn. <code>/rewind &lt;n&gt;</code> restores files and conversation to before turn n, and <code>/rewind undo</code> reverses it. It never runs git in your repository.</td></tr>
+<tr><td><b>Signed releases</b></td><td>Every release publishes a minisign-signed <code>SHASUMS256.txt</code>. The installer and <code>elakyn update</code> verify the signature and checksum before installing anything.</td></tr>
 <tr><td><b>Open about its parts</b></td><td><code>/status</code> shows each ability as ok, warn or down with a fix, plus a <b>Built on</b> list with every open-source part's licence, version and source, read live.</td></tr>
 </table>
 
 <p align="center"><img src="docs/img/working.png" alt="Kin working in the Elakyn terminal" width="90%"></p>
 
-> **Status: v0.12.3, One Body in progress.** Kin drives fenced Hermes, OpenCode and MCP organs end to end. Expect rough edges and breaking changes.
+> **Status: v0.12.3 (pre-1.0).** Kin drives sandboxed Hermes, OpenCode and MCP organs end to end. Interfaces may change between minor releases; see the [CHANGELOG](CHANGELOG.md).
 
 ---
 
@@ -38,7 +42,7 @@ Bring your own brain: your own key for any OpenAI-compatible or Anthropic API, a
 curl -fsSL https://elakyn.musubiresearch.com/install.sh | bash
 ```
 
-The installer picks the build for your machine, checks its SHA-256 against the release's `SHASUMS256.txt`, and installs it to `~/.elakyn`. It needs no Bun, Node or git. It adds `~/.elakyn/bin` to your PATH, offers to install `bubblewrap` on Linux (one y/N, never silent), then runs `elakyn setup`. Pin a version with `bash -s 0.10.0`, or see **[docs/install.md](docs/install.md)** for every option.
+The installer picks the build for your machine, checks that the release's `SHASUMS256.txt` is signed by Elakyn's release key (minisign), checks the download's SHA-256 against it, and installs it to `~/.elakyn`. If either check fails, nothing is installed. It needs no Bun, Node or git. It adds `~/.elakyn/bin` to your PATH, offers to install `bubblewrap` on Linux (one y/N, never silent), then runs `elakyn setup`. Pin a version with `bash -s 0.10.0`, or see **[docs/install.md](docs/install.md)** for every option. This is the one way to install for now: no npm, Homebrew or AUR packages.
 
 ### From source
 
@@ -63,11 +67,11 @@ elakyn models           # list the models you can use
 elakyn setup            # name, provider, fence and agents, again any time
 elakyn doctor           # is everything healthy? (--json for scripts)
 elakyn spool add hermes     # install an organ with its own installer, after you say yes
-elakyn update           # newest on your channel (stable or next)
+elakyn update           # newest signed release on your channel (stable or next)
 elakyn --help           # everything else
 ```
 
-Inside, `/connect` adds a provider, `/status` shows what's working and what Kin is built on, `/sandbox` shows or changes the fence, and `ctrl+p` opens everything else.
+Inside, `/connect` adds a provider, `/status` shows what's working and what Kin is built on, `/sandbox` shows or changes the fence, `/rewind <n>` puts the files and the talk back to before turn n (`/rewind undo` reverses it, and it never touches git), and `ctrl+p` opens everything else.
 
 📖 **[Install →](docs/install.md)** · **[Configuration →](docs/configuration.md)** · **[Architecture →](docs/architecture.md)** · **[Security model →](docs/security-model.md)** · **[Roadmap →](docs/roadmap.md)**
 
@@ -94,6 +98,10 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Coding agents working on this repo shoul
 ## Security
 
 Elakyn runs other agents on your machine, so safety is the product. To report a problem privately, see [SECURITY.md](SECURITY.md).
+
+## License
+
+Elakyn is licensed under the [Apache License 2.0](LICENSE). Third-party components keep their own licences; see [NOTICE](NOTICE) and `THIRD_PARTY/`.
 
 ## About the name
 
