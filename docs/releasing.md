@@ -60,3 +60,14 @@ signs every release and checks the signature against `install.sh`'s key before u
 fails, since every installer would refuse an unsigned release. Until `SIGN_PUBKEY` is set, releases go out unsigned and
 the installer checks checksums only, as before.
 
+## Other channels
+
+After `publish`, the `channels` job makes a Homebrew formula, an AUR PKGBUILD and the npm packages from the same
+tarballs (`scripts/channels.ts`) and pushes each one whose secret is set. A missing secret skips that channel with a notice.
+
+| Channel | One-time setup | Secret |
+| --- | --- | --- |
+| Homebrew | Create `MusubiResearch/homebrew-tap` (empty, public). Make a fine-grained token with Contents read/write on that repo only. | `TAP_TOKEN` |
+| AUR | Create an AUR account and add an SSH public key to it. The first push of `elakyn-bin` creates the package. | `AUR_SSH_KEY` (the private key) |
+| npm | Create the npm org `elakyn` and an automation (granular) token that can publish `elakyn` and `@elakyn/*`. | `NPM_TOKEN` |
+

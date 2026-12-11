@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Rewind.** Before each turn Kin snapshots the project, and `/rewind <n>` puts the files and the talk back to before turn n. `/rewind undo` reverses that. It never runs git: each file's content is stored once under `~/.elakyn/rewind`, and unchanged files aren't read again. Dependencies, build output, secrets (`.env`, keys), symlinks and files over 2 MB are never snapshotted or touched.
+- **More ways to install.** Releases can now go out through a Homebrew tap (`brew install musubiresearch/tap/elakyn`), the AUR (`paru -S elakyn-bin`) and npm/bun (`npm i -g elakyn`), next to `curl | bash`. Each channel switches on once its account is set up. A copy installed through one of them tells you to update with that tool, not `elakyn update`.
 
 ## 0.12.2 (2026-12-11)
 
