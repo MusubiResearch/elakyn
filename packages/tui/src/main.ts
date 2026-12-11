@@ -23,6 +23,14 @@ if (cmd === "__relay" || cmd === "__bridge") {
   await new Promise(() => {}); // runs until its child exits (it calls process.exit)
 }
 
+// Internal: check a release signature for the installer (elakyn update), so an update is checked even with no minisign.
+if (cmd === "__verify-sig") {
+  const { readFileSync } = await import("node:fs"); const { verifyMinisign } = await import("../../kin/src/signature.ts");
+  const [file, sig, key] = argv.slice(1);
+  const r = file && sig && key ? verifyMinisign(readFileSync(file), readFileSync(sig, "utf8"), key) : { ok: false as const, why: "usage: elakyn __verify-sig <file> <file.minisig> <public key>" };
+  if (!r.ok) console.error(r.why); exit(r.ok ? 0 : 1);
+}
+
 if (cmd === "--version" || cmd === "-v" || cmd === "version") {
   console.log(`elakyn ${VERSION}`); if (cmd === "version" || argv.includes("--verbose")) console.log(`"${CODENAME}" · ${TARGET} · bun ${process.versions.bun ?? "?"}`); exit(0);
 }

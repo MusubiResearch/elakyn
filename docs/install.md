@@ -10,7 +10,7 @@ That address serves `scripts/install.sh` from this repository. The installer dow
 
 1. **Picks your build.** It reads your OS and CPU. An arm64 Mac running the shell under Rosetta still gets the arm64 build. Alpine and other musl systems get a `-musl` build. x64 CPUs without AVX2 get a `-baseline` build.
 2. **Downloads it** from [GitHub Releases](https://github.com/MusubiResearch/elakyn/releases), along with `SHASUMS256.txt`.
-3. **Checks the SHA-256.** If the checksum doesn't match, or the file isn't listed, it stops and installs nothing.
+3. **Checks the signature, then the SHA-256.** `SHASUMS256.txt` must be signed by Elakyn's release key (checked with minisign, OpenSSL 3, or the Elakyn you already have), and the download must match its checksum. If either fails, it stops and installs nothing. `ELAKYN_REQUIRE_SIGNATURE=1` refuses to install when nothing here can check the signature.
 4. **Runs the new binary's `--version`** before using it. If that fails, it stops and nothing changes.
 5. **Installs into `~/.elakyn/versions/<version>/elakyn`** and points `~/.elakyn/bin/elakyn` at it with an atomic rename. The previous link stays as `~/.elakyn/bin/elakyn.old`.
 6. **Makes `~/.elakyn`** (`bin`, `versions`, `sessions`, `skills`, `logs`, `cache`) with 0700 folders and 0600 files.
