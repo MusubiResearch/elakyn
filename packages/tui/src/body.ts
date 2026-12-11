@@ -212,7 +212,8 @@ export async function showStatus(o: { app: App; thread: string; body: Body; loop
     const why = body.why ?? (!body.registry && folder.state === "ask" ? "this folder isn't trusted yet" : undefined);
     const choice = loadWebChoice(o.home);
     const rows = await abilities({
-      brain: () => o.loop.brain(), allow: url => o.gate.check({ t: "network", url }),
+      // a host you allowed once this launch (the chat just reached it) isn't asked about again for this read-only ping
+      brain: () => o.loop.brain(), allow: async url => o.gate.allowedOnceThisLaunch({ t: "network", url }) || o.gate.check({ t: "network", url }),
       registry: body.registry, why, sandbox: { mode: o.sandbox, unsafe: o.unsafe },
       web: { choice, keySaved: choice?.provider === "tavily" && !!o.keyring?.get(webKeyId("tavily")) },
       memory: o.core, trust: o.gate.folder(body.cwd), where: "app" });

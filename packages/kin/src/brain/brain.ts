@@ -31,6 +31,8 @@ export interface Brain {
   readonly model: string;
   /** The host the brain talks to (for the Gate's network check). Empty when it makes no calls. */
   readonly base: string;
+  /** Whether a key goes with each call (false: none is set). Lets /status say "no key" instead of "your key". */
+  readonly keyed?: boolean;
   chat(req: ChatRequest): Promise<ChatResult>;
   /** A real, cheap check that the brain's host answers (its model list), for /status and doctor. Sends the key only to
    *  its own host, exactly as chat() does, and never returns it. */

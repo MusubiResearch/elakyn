@@ -36,6 +36,7 @@ export class AnthropicBrain implements Brain {
     this.model = o.model; this.key = o.key; this.base = (o.base ?? "https://api.anthropic.com/v1").replace(/\/+$/, "");
     this.source = o.source ?? "byok"; this.provider = o.provider ?? "anthropic"; this.f = o.fetch ?? fetch; this.max = o.maxTokens ?? 4096;
   }
+  get keyed() { return !!this.key; }
   ping(signal?: AbortSignal): Promise<Ping> { return pingModels(this.f, this.base, { "anthropic-version": ANTHROPIC_VERSION, ...(this.key ? { "x-api-key": this.key } : {}) }, signal); }
   async chat(req: ChatRequest): Promise<ChatResult> {
     const { system, messages } = toAnthropic(req.messages); const stream = !!req.onToken;

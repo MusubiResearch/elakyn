@@ -47,8 +47,14 @@ export class Gate {
     const a = await this.asker.ask(e, d.why, opts.preview && e.t === "write" && opts.preview.path === e.path ? { preview: opts.preview } : undefined);
     this.core.journal("gate.asked", { e, why: d.why, answer: a });
     if (a === "always") { if (key) { this.grants.add(key); this.persist(); } else this.core.journal("gate.once-only", { e, why: "this can't be remembered safely, so it was allowed once" }); }
+    if (a === "once" && e.t === "network" && key) this.onceHosts.add(key);
     return a !== "deny";
   }
+  /** Hosts you answered "Allow once" for in this launch. check() still asks again for each new call (once means once);
+   *  this only lets a read-only look that follows, like /status pinging the model you just allowed, skip a second card.
+   *  It never grants anything by itself and is not saved. */
+  private onceHosts = new Set<string>();
+  allowedOnceThisLaunch(e: Effect): boolean { const k = e.t === "network" ? scope(e) : undefined; return !!k && this.onceHosts.has(k); }
   /** Before her tools start in a folder: asked once per launch, unless you trusted it with "always" (and the files there
    *  that make tools run code on their own haven't changed since). An "always" goes to the trust store, not to grants. */
   private async checkFolder(e: Extract<Effect, { t: "trust" }>, opts: { quiet?: boolean }): Promise<boolean> {

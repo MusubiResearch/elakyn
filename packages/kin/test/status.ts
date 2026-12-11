@@ -109,6 +109,9 @@ const base = (o: Partial<StatusInput> = {}): StatusInput => ({ brain: brainAt(m.
   assert.equal(auth, `Bearer ${KEY}`, "the ping sends the key only to its own host"); assert.ok(!JSON.stringify(rows).includes(KEY));
   rows = await abilities(base({ brain: () => new AnthropicBrain({ model: "claude-x", base: ru, key: KEY }) }));
   assert.equal(row(rows, "brain").status, "down"); assert.equal(auth, KEY, "Anthropic's ping uses x-api-key"); assert.ok(!JSON.stringify(rows).includes(KEY));
+  // no key set for a paid provider: the row says "no key", never "your key", and the fix is to add one
+  rows = await abilities(base({ brain: () => new OpenAICompatBrain({ provider: "opencode", model: "free-m", base: ru, source: "byok" }) }));
+  assert.match(row(rows, "brain").line, /^no key · free-m: 127\.0\.0\.1:\d+ wants a key$/); assert.doesNotMatch(row(rows, "brain").line, /your key/); assert.match(row(rows, "brain").fix!, /\/connect opencode/);
   refuse.close();
   // reachable, but the model isn't one it serves
   rows = await abilities(base({ brain: brainAt(m.url, "llama-9000") }));

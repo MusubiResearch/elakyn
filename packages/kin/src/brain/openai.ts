@@ -22,6 +22,7 @@ export class OpenAICompatBrain implements Brain {
   constructor(o: OpenAICompatOptions) {
     this.source = o.source; this.provider = o.provider; this.model = o.model; this.base = o.base.replace(/\/+$/, ""); this.key = o.key; this.f = o.fetch ?? fetch;
   }
+  get keyed() { return !!this.key; }
   ping(signal?: AbortSignal): Promise<Ping> { return pingModels(this.f, this.base, this.key ? { authorization: `Bearer ${this.key}` } : {}, signal); }
   async chat(req: ChatRequest): Promise<ChatResult> {
     const stream = !!req.onToken;
