@@ -7,7 +7,7 @@
 // Layout: ~/.elakyn/sessions/<workspace-key>/<id>.jsonl, one JSON object per line, append-only:
 //   {"k":"meta", id, cwd, thread, title, created, parent?}   first line
 //   {"k":"msg", role, content, at}                            each turn
-//   {"k":"title", title, at}                                  renames (last one wins)
+//   {"k":"title", title, at, auto?}                           renames (last one wins); auto: taken from the first turn
 //   {"k":"cut", turns, at}                                    /rewind: keep only the first `turns` user turns
 //   {"k":"uncut", at}                                         /rewind undo: bring back what the last cut dropped
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
@@ -33,7 +33,7 @@ export class SessionStore {
   }
   append(id: string, m: Msg) {
     if (!this.has(id)) return; this.write(id, { k: "msg", role: m.role, content: m.content, at: tick() });
-    const s = this.info(id); if (s && s.title === "untitled" && m.role === "user") this.rename(id, titleFrom(m.content));
+    const s = this.info(id); if (s && s.title === "untitled" && m.role === "user") this.write(id, { k: "title", title: titleFrom(m.content), auto: true, at: tick() });
   }
   rename(id: string, title: string) { this.write(id, { k: "title", title, at: tick() }); }
   has(id: string) { return existsSync(this.file(id)); }
@@ -42,13 +42,16 @@ export class SessionStore {
   private ids() { return readdirSync(this.dir).filter(f => f.endsWith(".jsonl")).map(f => f.slice(0, -6)); }
 
   load(id: string): Session | undefined {
-    if (!this.has(id)) return; let meta: SessionMeta | undefined; let messages: Msg[] = []; let title = "", updated = 0; const dropped: Msg[][] = [];
+    if (!this.has(id)) return; let meta: SessionMeta | undefined; let messages: Msg[] = []; let title = "", updated = 0, auto = false; const dropped: Msg[][] = [];
     for (const line of readFileSync(this.file(id), "utf8").split("\n")) { if (!line) continue; let o: any; try { o = JSON.parse(line); } catch { continue; } // a torn last line never loses the rest
-      if (o.k === "meta") { meta = o; title = o.title; updated = o.created; }
+      if (o.k === "meta") { meta = o; title = o.title; auto = !o.title; updated = o.created; }
       else if (o.k === "msg") { messages.push({ role: o.role, content: o.content }); updated = o.at; }
-      else if (o.k === "title") title = o.title;
+      else if (o.k === "title") { title = o.title; auto = !!o.auto; }
       else if (o.k === "cut") { const at = userTurnStart(messages, o.turns); dropped.push(messages.slice(at)); messages = messages.slice(0, at); updated = o.at; }
       else if (o.k === "uncut") { messages = [...messages, ...(dropped.pop() ?? [])]; updated = o.at; } }
+    // a title taken from the first thing you said follows the talk: after /rewind it is the first turn that's left
+    // (or untitled when none is), and /rewind undo brings the old one back. A /rename stays as you set it.
+    if (auto) { const first = messages.find(m => m.role === "user"); title = first ? titleFrom(first.content) : ""; }
     if (!meta) return; const lastUser = [...messages].reverse().find(m => m.role === "assistant") ?? messages[messages.length - 1];
     return { ...meta, title: title || "untitled", updated, turns: messages.filter(m => m.role === "user").length, preview: (lastUser?.content ?? "").replace(/\s+/g, " ").slice(0, 160), messages };
   }

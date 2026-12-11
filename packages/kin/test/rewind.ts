@@ -43,4 +43,12 @@ for (const [u, a] of [["one", "1"], ["two", "2"], ["three", "3"]]) { ss.append(i
 ss.cut(id, 1); assert.deepEqual(ss.load(id)!.messages.map(m => m.content), ["one", "1"]);
 ss.uncut(id); assert.deepEqual(ss.load(id)!.messages.map(m => m.content), ["one", "1", "two", "2", "three", "3"]);
 ss.cut(id, 0); ss.append(id, { role: "user", content: "fresh" }); assert.deepEqual(ss.load(id)!.messages.map(m => m.content), ["fresh"]);
+// the header title follows the talk: rewinding past the turn it came from takes it away; undo brings it back; a /rename stays
+{ const t = new SessionStore(proj, home), tid = t.create("main");
+  t.append(tid, { role: "user", content: "The test fails. Find the bug" }); t.append(tid, { role: "assistant", content: "ok" });
+  t.append(tid, { role: "user", content: "now the docs" }); assert.equal(t.load(tid)!.title, "The test fails. Find the bug");
+  t.cut(tid, 0); assert.equal(t.load(tid)!.title, "untitled", "no turn left: no stale title"); assert.equal(t.load(tid)!.turns, 0);
+  t.uncut(tid); assert.equal(t.load(tid)!.title, "The test fails. Find the bug");
+  t.cut(tid, 0); t.append(tid, { role: "user", content: "something else" }); assert.equal(t.load(tid)!.title, "something else", "the next turn names it");
+  t.rename(tid, "My title"); t.cut(tid, 0); assert.equal(t.load(tid)!.title, "My title", "a title you set stays"); }
 console.log("rewind ok");

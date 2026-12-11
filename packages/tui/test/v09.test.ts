@@ -112,6 +112,13 @@ test("setup, interactively: name, skip the provider, offer an agent, and never i
   expect(ran).toEqual(["npm install -g @openai/codex"]);
 }));
 
+test("setup: a sentence typed as the name is asked about again, kindly, and the short answer is kept", silent(async () => {
+  process.env.ELAKYN_SANDBOX_BACKEND = "none";
+  const io = scripted(["The test in this project fails. Find the bug, fix it, run npm test", "Pablo", null]);
+  expect(await setup({ io, home, cwd: proj, escape: false, env: env() })).toBe(0);
+  expect(io.asked[1]).toMatch(/looks like a sentence/); expect(JSON.parse(readFileSync(join(home, "tui.json"), "utf8")).name).toBe("Pablo");
+}));
+
 test("setup: Esc at any question skips the rest and still saves what was answered", silent(async () => {
   process.env.ELAKYN_SANDBOX_BACKEND = "none";
   const io = scripted([null]); expect(await setup({ io, home, cwd: proj, escape: false, env: env() })).toBe(0);

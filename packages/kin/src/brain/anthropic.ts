@@ -3,7 +3,7 @@
 //   system messages      -> the top-level system string
 //   assistant tool_calls -> tool_use blocks      tool results -> one user turn of tool_result blocks
 // Written fresh for Elakyn from Anthropic's public API reference; no code copied.
-import { type Brain, type BrainSource, type ChatMessage, type ChatRequest, type ChatResult, type Finish, type Ping, type ToolCall, failure, pingModels, sseLines } from "./brain.ts";
+import { type Brain, type BrainSource, type ChatMessage, type ChatRequest, type ChatResult, type Finish, type Ping, type ToolCall, failure, pingModels, sseLines, streamError } from "./brain.ts";
 
 export const ANTHROPIC_VERSION = "2023-06-01";
 export interface AnthropicOptions { model: string; key?: string; base?: string; source?: BrainSource; provider?: string; fetch?: typeof fetch; maxTokens?: number }
@@ -36,6 +36,7 @@ export class AnthropicBrain implements Brain {
     this.model = o.model; this.key = o.key; this.base = (o.base ?? "https://api.anthropic.com/v1").replace(/\/+$/, "");
     this.source = o.source ?? "byok"; this.provider = o.provider ?? "anthropic"; this.f = o.fetch ?? fetch; this.max = o.maxTokens ?? 4096;
   }
+  get keyed() { return !!this.key; }
   ping(signal?: AbortSignal): Promise<Ping> { return pingModels(this.f, this.base, { "anthropic-version": ANTHROPIC_VERSION, ...(this.key ? { "x-api-key": this.key } : {}) }, signal); }
   async chat(req: ChatRequest): Promise<ChatResult> {
     const { system, messages } = toAnthropic(req.messages); const stream = !!req.onToken;
@@ -45,7 +46,7 @@ export class AnthropicBrain implements Brain {
     const headers: Record<string, string> = { "content-type": "application/json", "anthropic-version": ANTHROPIC_VERSION };
     if (this.key) headers["x-api-key"] = this.key;
     const r = await this.f(`${this.base}/messages`, { method: "POST", redirect: "error", headers, body: JSON.stringify(body), signal: req.signal });
-    if (!r.ok) throw await failure(r, "Anthropic");
+    if (!r.ok) throw await failure(r, "Anthropic", { keyed: !!this.key, provider: this.provider });
     if (!stream || !(r.headers.get("content-type") ?? "").includes("event-stream")) {
       const j: any = await r.json(); let content = ""; const toolCalls: ToolCall[] = [];
       for (const b of j.content ?? []) { if (b.type === "text") content += b.text; if (b.type === "tool_use") toolCalls.push({ id: b.id, name: b.name, arguments: JSON.stringify(b.input ?? {}) }); }
@@ -56,7 +57,7 @@ export class AnthropicBrain implements Brain {
     for await (const { event, data } of sseLines(r.body as any, req.signal)) {
       let j: any; try { j = JSON.parse(data); } catch { continue; }
       const type = j.type ?? event;
-      if (type === "error") throw new Error(`Anthropic stopped: ${String(j.error?.message ?? "error").slice(0, 200)}`);
+      if (type === "error") throw streamError("Anthropic", j.error ?? "error", this.provider);
       if (type === "content_block_start") { const b = j.content_block ?? {}; blocks.set(j.index, { kind: b.type, id: b.id ?? "", name: b.name ?? "", json: "" });
         if (b.type === "text" && b.text) { content += b.text; req.onToken?.(b.text); } }
       else if (type === "content_block_delta") { const d = j.delta ?? {};

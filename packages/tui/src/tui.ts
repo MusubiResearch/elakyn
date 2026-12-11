@@ -5,7 +5,7 @@ import { createCliRenderer } from "@opentui/core"; import { join, relative, reso
 import { App, type Slash } from "./app.ts"; import { applyTheme, palettes, theme } from "./theme.ts"; import { writeFileSync, mkdirSync } from "node:fs";
 import { DiskCore, defaultHome, Goals, GOAL_MAX_TURNS, parseGoal, describeGoal, driveGoal, ModelLoop, Gate, wake, Idle, dreamJob, SkillStore, reflectJob, Pool, poolJob, poolList, loadProfiles, profileOf, tidyJob, prepJob, SessionStore, Rewind, ago, type Msg,
   Accounts, Catalog, defaultKeyring, clean, hasSecret, redactSecrets, modeFrom, describeSandbox, detectSandbox, MODES, type SandboxMode,
-  WebAccess, WEB_PROVIDERS, loadWebChoice, saveWebChoice, webKeyId, checkSecret, TrustStore } from "../../kin/src/index.ts";
+  WebAccess, WEB_PROVIDERS, loadWebChoice, saveWebChoice, webKeyId, checkSecret, TrustStore, brainAdvice, isNetworkError } from "../../kin/src/index.ts";
 import { Body, kinTurn, showStatus, trustQuestion, stepThread, toolLabel, toolSummary } from "./body.ts"; import { stepVia, type OrganStep } from "../../kin/src/index.ts"; import type { AgentStepHandle } from "./app.ts"; import { SLASH } from "./commands.ts";
 import { realpathSync } from "node:fs";
 import { SHORT, VERSION } from "./version.ts"; import { latest, newer } from "./cli/latest.ts";
@@ -148,6 +148,14 @@ app = new App(r, {
     await converse(thread, said, mentions);
   },
 });
+/** What she says when a model call fails: what happened, then the fix for that kind of failure (no key, a refused key,
+ *  quota or plan, not reachable), never a generic "set ELAKYN_BASE_URL". */
+function modelTrouble(e: any): string {
+  let b: { provider?: string; base?: string } = {}; try { const x = loop.brain(); b = { provider: x.provider, base: x.base }; } catch {}
+  const what = isNetworkError(e) ? `I couldn't reach the model${b.base ? ` at ${hostOf(b.base)}` : ""}` : `I couldn't get an answer from the model (${redactSecrets(String(e?.message ?? e))})`;
+  return `${what}. ${brainAdvice(e, b)}`;
+}
+const hostOf = (u: string) => { try { return new URL(u).host; } catch { return u; } };
 // ---- one turn of talk, yours or a goal's continuation ----
 async function converse(thread: string, said: string, mentions: string[] = []): Promise<string | undefined> {
   const history = hist(thread); core.journal("user.said", { said, thread, mentions }); lastTalk = Date.now(); idle.reset(); app.setStatus({ idle: "awake" });
@@ -165,7 +173,7 @@ async function converse(thread: string, said: string, mentions: string[] = []): 
     else { const out = app.say("kin", "", thread); try { reply = await loop.stream(history, t => { app.busy("writing", thread); out.append(t); }, stop.signal); } finally { out.done(); } }
     // the model's history keeps what her tools did (so the next turn needn't ask again); the saved thread keeps her words
     history.push({ role: "assistant", content: notes ? `${reply}\n\n${notes}` : reply }); record(thread, { role: "assistant", content: reply }); last = { prompt: said, output: reply };
-  } catch (e: any) { if (!stop.signal.aborted) app.say("kin", `I couldn't reach the model (${e.message ?? e}). Set **ELAKYN_BASE_URL** and try again.`, thread).done(); }
+  } catch (e: any) { if (!stop.signal.aborted) app.say("kin", modelTrouble(e), thread).done(); }
   finally { stoppers.delete(thread); app.busy(undefined, thread); refresh(); showAbilities(); }
   return reply;
 }
@@ -175,7 +183,7 @@ function rewindCmd(arg: string, thread: string) {
   if (stoppers.has(thread) || goalRunning.has(thread)) { app.say("note", "I'm still working in this thread. Stop me first, then rewind.", thread); return; }
   const id = sessionOf.get(thread), turns = id ? rewind.turns(id) : [];
   const show = (r: { written: string[]; removed: string[] }) => [r.written.length && `${r.written.length} file${r.written.length > 1 ? "s" : ""} restored`, r.removed.length && `${r.removed.length} removed`].filter(Boolean).join(", ") || "no files changed";
-  const reload = () => { const s = sessions.load(id!)!; histories.set(thread, [...s.messages]); app.reload(thread, s.messages, s.title); };
+  const reload = () => { const s = sessions.load(id!)!; histories.set(thread, [...s.messages]); app.reload(thread, s.messages, s.turns ? s.title : undefined); };
   if (!id || !turns.length) { app.say("note", rewind.off ? `Rewind is off here: ${rewind.off}.` : "Nothing to rewind yet. I take a snapshot before each turn once my tools are on.", thread); return; }
   if (arg === "undo") {
     const r = rewind.undo(id); if (!r.ok) { app.say("note", `Can't undo: ${r.why}.`, thread); return; }

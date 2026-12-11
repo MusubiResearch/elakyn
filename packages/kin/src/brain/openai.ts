@@ -1,7 +1,7 @@
 // Any OpenAI-compatible chat API: OpenAI, OpenRouter, Groq, xAI, a gateway, Ollama, LM Studio, vLLM, llama.cpp.
 // Streams text and tool calls (tool-call names and arguments arrive in pieces by index and are put back together here).
 // Written fresh for Elakyn from the public API shape; no code copied.
-import { type Brain, type BrainSource, type ChatMessage, type ChatRequest, type ChatResult, type Finish, type Ping, type ToolCall, failure, pingModels, sseLines } from "./brain.ts";
+import { type Brain, type BrainSource, type ChatMessage, type ChatRequest, type ChatResult, type Finish, type Ping, type ToolCall, failure, pingModels, sseLines, streamError } from "./brain.ts";
 
 export interface OpenAICompatOptions { provider: string; model: string; base: string; key?: string; source: BrainSource; fetch?: typeof fetch }
 
@@ -22,6 +22,7 @@ export class OpenAICompatBrain implements Brain {
   constructor(o: OpenAICompatOptions) {
     this.source = o.source; this.provider = o.provider; this.model = o.model; this.base = o.base.replace(/\/+$/, ""); this.key = o.key; this.f = o.fetch ?? fetch;
   }
+  get keyed() { return !!this.key; }
   ping(signal?: AbortSignal): Promise<Ping> { return pingModels(this.f, this.base, this.key ? { authorization: `Bearer ${this.key}` } : {}, signal); }
   async chat(req: ChatRequest): Promise<ChatResult> {
     const stream = !!req.onToken;
@@ -31,7 +32,7 @@ export class OpenAICompatBrain implements Brain {
     const headers: Record<string, string> = { "content-type": "application/json", accept: stream ? "text/event-stream" : "application/json" };
     if (this.key) headers.authorization = `Bearer ${this.key}`;
     const r = await this.f(`${this.base}/chat/completions`, { method: "POST", redirect: "error", headers, body: JSON.stringify(body), signal: req.signal });
-    if (!r.ok) throw await failure(r, "The model");
+    if (!r.ok) throw await failure(r, "The model", { keyed: !!this.key, provider: this.provider });
     // some servers ignore stream:true and answer in one piece; both shapes are read
     if (!stream || !(r.headers.get("content-type") ?? "").includes("event-stream")) {
       const j: any = await r.json(); const m = j.choices?.[0]?.message ?? {};
@@ -43,7 +44,7 @@ export class OpenAICompatBrain implements Brain {
     for await (const { data } of sseLines(r.body as any, req.signal)) {
       if (!data || data === "[DONE]") continue;
       let j: any; try { j = JSON.parse(data); } catch { continue; }
-      if (j.error) throw new Error(`The model stopped: ${String(j.error.message ?? j.error).slice(0, 200)}`);
+      if (j.error) throw streamError("The model", j.error, this.provider);
       const ch = j.choices?.[0]; if (!ch) continue; const d = ch.delta ?? {};
       if (typeof d.content === "string" && d.content) { content += d.content; req.onToken?.(d.content); }
       for (const tc of d.tool_calls ?? []) {

@@ -4,6 +4,12 @@
 
 - **Agents at a glance.** The sidebar has an **agents** section: Hermes Agent and OpenCode (and the Hermes helpers behind a hand-off), each with one short line on what it's doing right now (`run npm test`, with its thread when that fits), or idle, down or not installed. Click one twice (or double-click), or use `/agents` or `/agent <name>`, to watch it work in its own view: every step this launch with its thread, time, fence, journal number and cleaned output. The view is read-only; Kin still holds the keys and every permission goes through her Gate. `esc` goes back. The dashboard names the agent running a working thread's step.
 - **`/mcp`.** A read-only popup (also ctrl+p → MCP servers) of every MCP server in `~/.elakyn/mcp.json`: up, down (with the fix) or not started, its tools, `calling <tool>` while one runs, and the route a call takes (`via Kin · fenced (bwrap) · no network · through the Gate`). It never shows a server's arguments or env.
+- **Clearer model errors.** When a provider refuses, Kin reads its whole error (not the first 300 characters), shows its message without cutting a link in half, and tells a quota or plan problem from rate limiting. The advice fits what happened: no key, a refused key, quota or plan, or a host that doesn't answer. OpenCode Zen's free models only answer inside the OpenCode app, so Kin now says Zen needs an API key for her (`/connect` or `elakyn auth login`) instead of "set ELAKYN_BASE_URL".
+- **Enter runs commands whose arguments are optional.** In the `/` menu, `/rewind`, `/model`, `/trust` and the like run on the first enter; commands that need an argument (`/rename <title>`) complete first, and the footer says `enter complete` for those.
+- `/status` says **no key** on the Brain row when none is set, and no longer asks again about a host you allowed once this launch.
+- Setup's "What should I call you?" asks again, kindly, when the answer looks like a sentence.
+- An agent that hasn't run yet shows a quiet `·` in the sidebar ("ready, hasn't run yet" in its view), so it doesn't look like it's working.
+- After `/rewind`, the header shows the restored talk's title (or the thread's name when no turn is left).
 
 ## 0.12.3 (2026-12-11)
 

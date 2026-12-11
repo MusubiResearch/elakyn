@@ -71,13 +71,15 @@ async function brainRow(i: StatusInput, w: Where): Promise<AbilityRow> {
   const row = (status: Level, line: string, fix?: string, via?: string): AbilityRow => ({ id: "brain", title: ABILITY_TITLES.brain, status, line, fix, via });
   let b: Brain;
   try { b = i.brain(); } catch (e: any) { return row("down", String(e?.message ?? e).replace(/ Run \/connect.*$/, ""), say(w, "Run /connect to add a provider, or /models to pick another.", "Run elakyn auth login <provider>, or start Ollama.")); }
-  const label = `${SOURCE[b.source]} · ${b.model}`;
+  // "your key" only when a key is set; a paid provider with none is "no key" (the live test showed "your key" with none)
+  const label = `${b.source === "byok" && b.keyed === false ? "no key" : SOURCE[b.source]} · ${b.model}`;
   if (b.source === "musubi") { const p = await b.ping(); return row("down", `${label}: ${p.why ?? "not available"}`.replace(/ Use your own.*$/, ""), say(w, "Use your own key (/connect) or a free model such as a local Ollama (/models).", "Use your own key (elakyn auth login) or a free model such as a local Ollama.")); }
   const h = host(b.base), via = `${b.provider === "env" ? "ELAKYN_BASE_URL" : b.provider} at ${h}`;
   if (i.allow && !(await i.allow(b.base))) return row("warn", `${label}: not checked, because reaching ${h} wasn't allowed`, say(w, "Run /status again and allow it.", "Run elakyn doctor without --offline."), via);
   const p = await b.ping();
   if (!p.reached) return row("down", `${label}: can't reach ${h} (${p.why ?? "no answer"})`,
     isPrivateHost(b.base) ? "Start it (for Ollama: ollama serve), or pick another model." : say(w, "Check your connection, or pick another model with /models.", "Check your connection, or pick another model."), via);
+  if ((p.status === 401 || p.status === 403) && b.keyed === false) return row("down", `${label}: ${h} wants a key`, say(w, `Run /connect ${b.provider} to add one.`, `Run elakyn auth login ${b.provider} to add one.`), via);
   if (p.status === 401 || p.status === 403) return row("down", `${label}: ${h} refused the key`, say(w, `Run /connect ${b.provider} to replace it.`, `Run elakyn auth login ${b.provider} to replace it.`), via);
   if ((p.status ?? 0) >= 500) return row("warn", `${label}: ${h} answered ${p.status}`, "It may be a passing outage. Try again in a minute.", via);
   const bare = (s: string) => s.replace(/:latest$/, "");

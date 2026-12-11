@@ -13,6 +13,15 @@ import { c, flagValue, hasFlag, mark, say, ttyIO, type IO } from "./term.ts";
 
 export interface SetupOptions { io?: IO; home?: string; name?: string; cwd?: string; escape?: boolean; accounts?: Accounts; install?: (cmd: string) => number; env?: NodeJS.ProcessEnv }
 
+/** A name is short and isn't a sentence: at most 40 characters and 4 words, with no ! ? ; and no word ending in a
+ *  full stop mid-line (initials like "J.R. Smith" are fine). why: the kind re-ask when it isn't. */
+export function checkName(raw: string): { name?: string; why?: string } {
+  const n = raw.replace(/\s+/g, " ").trim();
+  const sentence = /[!?;\n]/.test(raw) || /[A-Za-z]{2,}\.\s+\S/.test(n) || /[A-Za-z]{2,}[.,]$/.test(n) && n.split(" ").length > 2;
+  if (n.length > 40 || n.split(" ").length > 4 || sentence) return { why: "That looks like a sentence. What's a short name I can call you? (Enter skips.)" };
+  return { name: n };
+}
+
 export async function setup(o: SetupOptions = {}): Promise<number> {
   const io = o.io ?? ttyIO(), home = o.home ?? defaultHome(), env = o.env ?? process.env; let prefs = loadPrefs(home);
   const save = () => savePrefs(prefs = { ...prefs, setup: { at: new Date().toISOString(), version: VERSION } }, home);
@@ -24,7 +33,12 @@ export async function setup(o: SetupOptions = {}): Promise<number> {
   // 1. your name
   const before = prefs.name;
   if (o.name) prefs = { ...prefs, name: o.name.trim().slice(0, 60) };
-  else if (io.interactive) { const n = await io.ask("What should I call you?", prefs.name); if (n === null) return skipped(); if (n) prefs = { ...prefs, name: n.slice(0, 60) }; }
+  else if (io.interactive) for (let q = "What should I call you?", tries = 0; ; tries++) {
+    const n = await io.ask(q, prefs.name); if (n === null) return skipped(); if (!n.trim()) break;
+    const c = checkName(n); if (c.name) { prefs = { ...prefs, name: c.name }; break; }
+    if (tries >= 2) { say("I'll skip the name for now. Run elakyn setup to set it later."); break; }
+    q = c.why!; // a sentence typed here (the live test pasted a task) is asked about again, kindly
+  }
   save(); if (prefs.name && prefs.name !== before && io.interactive) say(`Nice to meet you, ${prefs.name}.`);
 
   // 2. a brain, local first (the OpenCode way: pick a provider, then a model; Enter keeps what you have)

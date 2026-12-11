@@ -277,10 +277,12 @@ export class App {
     finally { motion.on = was; } if (title) this.titles.set(thread, title); this.unread.delete(thread); this.thread(thread);
   }
 
-  /** Show a thread again from scratch with these messages (after /rewind). */
+  /** Show a thread again from scratch with these messages (after /rewind). The header follows the restored talk: its
+   *  title, or the thread's name when no turn is left (title undefined). */
   reload(thread: string, messages: { role: string; content: string }[], title?: string) {
     const f = this.feeds.get(thread); if (f) for (const c of [...f.getChildren()]) { f.remove(c as any); (c as any).destroyRecursively?.(); }
-    this.restore(thread, messages, title);
+    if (!title) this.titles.delete(thread);
+    this.restore(thread, messages, title); this.paintThreads(); this.paintDash();
   }
 
   // ---------- messages ----------
@@ -733,6 +735,13 @@ export class App {
       done: (ok = true, summary = "", via = "", ms?: number) => { if (s.end !== undefined) return; s.end = Date.now(); if (typeof ms === "number") s.start = s.end - ms; s.ok = ok; s.summary = clean(summary); s.via = clean(via); paint(); this.paintMark(); },
     };
   }
+  /** Has this agent run a step this launch? One that hasn't is ready, not working: it gets the quiet "can do" idle dot. */
+  private ran(id: string) { return (this.agentLog.get(id)?.length ?? 0) > 0; }
+  /** The sidebar's dot: the spinner while it works; green ● once it has worked and is idle; a quiet · (the "can do"
+   *  idle dot) when it is ready but hasn't run yet, so it never reads as working; ○ down or missing; a faint · off. */
+  agentDot(id: string, s = this.agentState(id)): TextChunk {
+    return s === "working" ? fg(theme.warn)(SPIN[this.frame % SPIN.length]) : s === "idle" ? (this.ran(id) ? fg(theme.ok)("●") : fg(theme.dim)("·")) : s === "off" ? fg(theme.faint)("·") : fg(theme.kin)("○");
+  }
   /** One row per agent: a dot and its name, then (only while it works) one dim line on what it's doing, cut to the
    *  sidebar's width. Its thread joins that line only when the whole line fits. Idle adds nothing; not installed, off or
    *  down add one short word. */
@@ -744,7 +753,7 @@ export class App {
     if (!this.agents.length) line(undefined, [fg(theme.faint)(this.agentEmpty)]);
     for (const a of this.agents) {
       const st8 = this.agentState(a.id), sel = this.agentSel === a.id || this.aview?.id === a.id;
-      const dot = st8 === "working" ? fg(theme.warn)(SPIN[this.frame % SPIN.length]) : st8 === "idle" ? fg(theme.ok)("●") : st8 === "off" ? fg(theme.faint)("·") : fg(theme.kin)("○");
+      const dot = this.agentDot(a.id, st8);
       const nc = sel ? theme.text : st8 === "working" || st8 === "idle" ? theme.soft : theme.dim, nm = cut(a.name, w - 2);
       line(a.id, [dot, fg(nc)(" "), fg(nc)(sel ? bold(nm) : nm)]);
       if (st8 === "working") { const run = this.running(a.id), s = run[run.length - 1], room = w - 2;
@@ -758,7 +767,7 @@ export class App {
   agentsMenu() {
     if (!this.agents.length) return this.toast(`No agents yet: they ${this.agentEmpty}`, 1800);
     this.choose("Watch an agent (read-only)", this.agents.map(a => { const s = this.agentState(a.id), run = this.running(a.id).at(-1);
-      return { name: a.name, hint: s === "working" && run ? `working · ${run.label} ${run.detail}`.trim() : s === "missing" ? "not installed" : s, run: () => { this.openAgent(a.id); } }; }));
+      return { name: a.name, hint: s === "working" && run ? `working · ${run.label} ${run.detail}`.trim() : s === "missing" ? "not installed" : s === "idle" && !this.ran(a.id) ? "ready · hasn't run yet" : s, run: () => { this.openAgent(a.id); } }; }));
   }
   /** Open one agent's read-only view, by id or name (any case; "hermes" finds Hermes Agent). false when none matches. */
   openAgent(q: string): boolean {
@@ -793,7 +802,7 @@ export class App {
     const log = this.agentLog.get(v.id) ?? [], run = this.running(v.id);
     v.head.content = st([fg(theme.kin)("◆ "), fg(theme.text)(bold(`watching ${name}`)), fg(theme.faint)(" · "), fg(theme.soft)("read-only"), fg(theme.faint)(" · "), fg(theme.soft)("Kin holds the keys")]);
     const now: TextChunk[] = s8 === "working" ? [fg(theme.warn)(`${SPIN[this.frame % SPIN.length]} working`), fg(theme.faint)(": "), fg(theme.soft)(`${run.at(-1)!.label} ${run.at(-1)!.detail}`.trimEnd()), fg(theme.faint)(run.at(-1)!.thread ? ` · in ${run.at(-1)!.thread}` : "")]
-      : [fg(s8 === "idle" ? theme.ok : s8 === "off" ? theme.faint : theme.kin)(s8 === "idle" ? "● idle" : s8 === "missing" ? "○ not installed" : s8 === "off" ? "· off" : "○ down"), ...(a?.why && s8 !== "idle" ? [fg(theme.faint)(` · ${a.why.slice(0, 90)}`)] : [])];
+      : [fg(s8 === "idle" ? (this.ran(v.id) ? theme.ok : theme.dim) : s8 === "off" ? theme.faint : theme.kin)(s8 === "idle" ? (this.ran(v.id) ? "● idle" : "· ready, hasn't run yet") : s8 === "missing" ? "○ not installed" : s8 === "off" ? "· off" : "○ down"), ...(a?.why && s8 !== "idle" ? [fg(theme.faint)(` · ${a.why.slice(0, 90)}`)] : [])];
     v.sub.content = st([...now, fg(theme.faint)(`${a?.fence ? "   " + a.fence : ""}   ${log.length} step${log.length === 1 ? "" : "s"} this launch`)]);
     if (!log.length && !v.rows.size) { if (!v.feed.getChildren().length) v.feed.add(new TextRenderable(this.r, { content: st([fg(theme.faint)("Nothing yet this launch. Its steps show up here as Kin runs them.")]) })); }
     for (const s of only ? [only] : log) {
@@ -978,7 +987,7 @@ export class App {
     if (this.secretP) return "enter save · esc cancel";
     if (this.pending) return "←/→ choose · enter confirm · o a d";
     if (this.pick) return "↑↓ move · enter run · esc close";
-    if (this.composer.menuOpen) return "↑↓ pick · tab complete · enter run · esc close";
+    if (this.composer.menuOpen) return `↑↓ pick · tab complete · enter ${this.composer.menuEnter ?? "run"} · esc close`;
     if (this.busyLabel || this.inflight) return "esc stop · enter queues";
     if (this.composer.lines > 1) return `${this.composer.lines} lines · enter send · ctrl+j new line`;
     return "/ commands · @ files · ctrl+p palette";
