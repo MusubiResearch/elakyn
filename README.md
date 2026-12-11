@@ -9,7 +9,7 @@
   <a href="https://musubiresearch.com"><img src="https://img.shields.io/badge/Built%20by-Musubi%20Research-10132B?style=for-the-badge" alt="Built by Musubi Research"></a>
 </p>
 
-**One assistant. One body. Built by [Musubi Research](https://musubiresearch.com).** Elakyn (EL-uh-kin) gives you one calm terminal with one companion in it: **Kin**. You talk only to her, and you give permission only to her. Underneath, she drives open-source agents as her organs, Hermes Agent today and OpenCode next, and calls their tools through one Gate inside an OS fence. Nothing is hidden: `/status` shows what's working, what each ability is built on, and every step can show which part ran it.
+**One assistant. One body. Built by [Musubi Research](https://musubiresearch.com).** Elakyn (EL-uh-kin) gives you one calm terminal with one companion in it: **Kin**. You talk only to her, and you give permission only to her. Underneath, she drives open-source agents as her organs, Hermes Agent and OpenCode today, plus any MCP servers you add, and calls their tools through one Gate inside an OS fence. Nothing is hidden: `/status` shows what's working, what each ability is built on, and every step can show which part ran it.
 
 Bring your own brain: your own key for any OpenAI-compatible or Anthropic API, a free or local model like Ollama, or an optional Musubi plan later. No lock-in, and no account required.
 
@@ -17,7 +17,7 @@ Bring your own brain: your own key for any OpenAI-compatible or Anthropic API, a
 <tr><td><b>One body</b></td><td>Kin routes each tool call by ability: edit, search, shell, web. Hermes Agent (MIT) does the work today, fenced and loop-free, and keeps 4 of its 60 tools, adapts 4 and drops 52. There are no per-agent commands to learn.</td></tr>
 <tr><td><b>Fenced first</b></td><td>Organs run inside bubblewrap (Linux) or Seatbelt (macOS) with no network. Your keys, SSH folder, <code>~/.elakyn</code> and agent auth files are hidden. A new folder asks for trust before any tool starts.</td></tr>
 <tr><td><b>Asked, not assumed</b></td><td>Commands, edits and network use go through Kin's Gate, with the exact command or diff on the card. "Always" is offered only for plain commands, one project at a time.</td></tr>
-<tr><td><b>One memory</b></td><td>Intake is automatic, and contradictions come to you. Dream and Reflect tidy it while you're away. They never interrupt, send or spend.</td></tr>
+<tr><td><b>One memory</b></td><td>Intake is automatic, every note says who wrote it, and contradictions come to you. Dream and Reflect, which tidy it while you're away, are next on the roadmap.</td></tr>
 <tr><td><b>A real terminal app</b></td><td>Multiline composer, <code>/</code> and <code>@</code> menus, streaming markdown, inline diffs, approval cards, a plan strip, and esc to stop.</td></tr>
 <tr><td><b>Parallel threads</b></td><td>Run threads side by side. Sessions save as you go, and you can resume, fork, rename, search or export them. A dashboard (<code>ctrl+\</code>) shows everything at once: pin, search, and answer approvals right there.</td></tr>
 <tr><td><b>Your keys stay yours</b></td><td>Keys stay with Kin, bound to their provider's host. Web search goes through a relay where Kin adds the key, so organs never see it. Keys never appear in argv, chat, the journal or an organ's environment.</td></tr>
@@ -26,7 +26,7 @@ Bring your own brain: your own key for any OpenAI-compatible or Anthropic API, a
 
 <p align="center"><img src="docs/img/working.png" alt="Kin working in the Elakyn terminal" width="90%"></p>
 
-> **Status: v0.12.1, One Body in progress.** Kin drives a fenced Hermes organ end to end, and the OpenCode organ is next. Expect rough edges and breaking changes.
+> **Status: v0.12.1, One Body in progress.** Kin drives fenced Hermes, OpenCode and MCP organs end to end. Expect rough edges and breaking changes.
 
 ---
 
