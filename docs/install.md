@@ -109,15 +109,3 @@ scripts/build-release.sh linux-x64 linux-arm64 # just these
 Upload every `elakyn-*.tar.gz` and `SHASUMS256.txt` to a GitHub release tagged `v<version>`. For the next channel, update the assets on the prerelease tagged `next`. The OpenTUI native library is MIT AND LGPL-2.1-or-later. Its licences ship in `THIRD_PARTY/`, and `OPENTUI_LIB_PATH` lets anyone run Elakyn with their own build of that library.
 
 Not done yet: signing `SHASUMS256.txt` (minisign), and a release workflow in CI.
-
-## Other ways to install
-
-`curl | bash` is the main way in, and the only one that checks the release signature. These pin each download's SHA-256
-and update through their own tool, so `elakyn update` points you there instead of adding a second copy:
-
-```sh
-brew install musubiresearch/tap/elakyn    # macOS and Linux
-paru -S elakyn-bin                        # Arch, Omarchy and friends (any AUR helper)
-npm i -g elakyn                           # or: bun add -g elakyn
-```
-
