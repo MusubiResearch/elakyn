@@ -37,3 +37,26 @@ If anything fails, nothing is published. Fix it, then run `release.ts release --
 - Jobs get `contents: read`; only `publish` gets `contents: write`, through the workflow's own `GITHUB_TOKEN`.
   No personal token is stored in the repo's secrets.
 - Pushing changes under `.github/workflows/` needs a token with the Workflows permission.
+
+## Signing
+
+`SHASUMS256.txt` is signed with minisign (prehashed, Ed25519 over BLAKE2b-512), and `install.sh` checks
+`SHASUMS256.txt.minisig` against the public key it pins (`SIGN_PUBKEY`) before it trusts any checksum in the file. It
+checks with `minisign` when it's there, else OpenSSL 3, else (during `elakyn update`) the Elakyn already installed,
+which verifies with `node:crypto` (`packages/kin/src/signature.ts`). With none of those, it says the signature wasn't
+checked; `ELAKYN_REQUIRE_SIGNATURE=1` makes that a refusal. A release with no signature is refused, except a version
+older than `SIGNED_SINCE` asked for by number.
+
+One-time setup, on your own machine (the secret key never touches the repo):
+
+```sh
+minisign -G -W -p elakyn-release.pub -s elakyn-release.key   # -W: no password, so CI can sign unattended
+gh secret set MINISIGN_SECRET_KEY --repo MusubiResearch/elakyn < elakyn-release.key
+```
+
+Then put the second line of `elakyn-release.pub` in `SIGN_PUBKEY` and the next version in `SIGNED_SINCE` in
+`scripts/install.sh`, and keep `elakyn-release.key` offline (a password manager, plus a backup). From then on `publish`
+signs every release and checks the signature against `install.sh`'s key before uploading; if the secret is missing it
+fails, since every installer would refuse an unsigned release. Until `SIGN_PUBKEY` is set, releases go out unsigned and
+the installer checks checksums only, as before.
+

@@ -14,10 +14,17 @@ import { c, flagValue, hasFlag, say, ttyIO, type IO } from "./term.ts";
 export const PATH_MARK = "# added by the elakyn installer";
 
 /** Run the embedded installer with these arguments. */
-export function runInstaller(args: string[], env: NodeJS.ProcessEnv = process.env): number {
+export function runInstaller(args: string[], env: NodeJS.ProcessEnv = verifierEnv()): number {
   const dir = mkdtempSync(join(tmpdir(), "elakyn-update-")), file = join(dir, "install.sh");
   try { writeFileSync(file, installer as string, { mode: 0o700 }); return spawnSync("bash", [file, ...args], { stdio: "inherit", env }).status ?? 1; }
   finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+/** A release binary can check the next release's signature itself (elakyn __verify-sig), so the installer gets it as a
+ *  fallback for machines with no minisign and no OpenSSL 3. From source there's no binary to hand over. */
+export function verifierEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const fromSource = existsSync(new URL(import.meta.url).pathname);
+  return fromSource ? env : { ...env, ELAKYN_VERIFY_BIN: process.execPath };
 }
 
 export async function updateCommand(argv: string[]): Promise<number> {

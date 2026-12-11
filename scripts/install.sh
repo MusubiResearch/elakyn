@@ -34,6 +34,14 @@ BIN_DIR="$ELAKYN_HOME/bin"
 VERSIONS="$ELAKYN_HOME/versions"
 LINK="$BIN_DIR/elakyn"
 MARK="# added by the elakyn installer"
+# The release key. SHASUMS256.txt is signed with it (minisign, prehashed), and that signature is checked before any
+# checksum in the file is trusted. Empty means signing isn't switched on yet. SIGNED_SINCE is the first signed version:
+# asking for an older one by number installs it on its checksum alone, and says so.
+SIGN_PUBKEY="RWSXssyZM+v/rlBW/8xHTJ13ZRuQTGDhjO8VBhHALb7bGzhzNhZ+mCU+"
+SIGNED_SINCE="0.12.2"
+# a release from somewhere you chose (ELAKYN_RELEASE_URL, a local build) isn't signed by the release key: it may bring
+# its own test key, or is checked on its checksums alone. The real GitHub download never takes a key from the environment.
+if [ -n "$URL_OVERRIDE" ]; then SIGN_PUBKEY="${ELAKYN_TEST_PUBKEY:-}"; SIGNED_SINCE="${ELAKYN_TEST_SIGNED_SINCE:-0.0.0}"; fi
 
 REQ="${ELAKYN_VERSION:-}"; CHANNEL="${ELAKYN_CHANNEL:-}"; MODIFY_PATH=1; INTERACTIVE=1; FROM_SOURCE=0; MODE=install
 
@@ -145,6 +153,60 @@ sha256_of() {
   elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}'
   elif command -v openssl >/dev/null 2>&1; then openssl dgst -sha256 -r "$1" | awk '{print $1}'
   else die "No SHA-256 tool (sha256sum, shasum or openssl), so I can't check the download. Install one, then run this again."; fi
+}
+
+# ---- the release signature over SHASUMS256.txt
+version_lt() { # a b → true when version a is older than b (numeric x.y.z)
+  local IFS=. i; local -a x=($1) y=($2)
+  for i in 0 1 2; do
+    [ "${x[i]:-0}" -lt "${y[i]:-0}" ] && return 0; [ "${x[i]:-0}" -gt "${y[i]:-0}" ] && return 1
+  done; return 1
+}
+b64d() { openssl base64 -d -A 2>/dev/null || base64 -d 2>/dev/null || base64 -D; }
+# minisign's prehashed format, checked with OpenSSL 3: Ed25519 over BLAKE2b-512 of the file, then over (signature|comment)
+verify_openssl() { # file sig dir
+  local f="$1" sig="$2" d="$3"
+  command -v openssl >/dev/null 2>&1 || return 2
+  printf '%s' "$SIGN_PUBKEY" | b64d > "$d/pk" 2>/dev/null || return 2
+  sed -n 2p "$sig" | tr -d '\r' | b64d > "$d/sig" 2>/dev/null || return 2
+  sed -n 4p "$sig" | tr -d '\r' | b64d > "$d/global" 2>/dev/null || return 2
+  [ "$(wc -c < "$d/pk" | tr -d ' ')" = 42 ] && [ "$(wc -c < "$d/sig" | tr -d ' ')" = 74 ] || return 1
+  [ "$(head -c 2 "$d/sig")" = ED ] || return 1
+  [ "$(dd if="$d/pk" bs=1 skip=2 count=8 2>/dev/null | od -An -tx1 | tr -d ' \n')" = "$(dd if="$d/sig" bs=1 skip=2 count=8 2>/dev/null | od -An -tx1 | tr -d ' \n')" ] || return 1
+  { printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'; tail -c 32 "$d/pk"; } > "$d/pk.der"
+  openssl pkey -pubin -inform DER -in "$d/pk.der" -out "$d/pk.pem" 2>/dev/null || return 2
+  openssl dgst -blake2b512 -binary "$f" > "$d/h" 2>/dev/null || return 2
+  tail -c 64 "$d/sig" > "$d/s"
+  openssl pkeyutl -verify -pubin -inkey "$d/pk.pem" -rawin -in "$d/h" -sigfile "$d/s" >/dev/null 2>&1 || {
+    # tell "this OpenSSL can't" from "the signature is wrong": a LibreSSL or OpenSSL 1.1 without -rawin can't
+    openssl pkeyutl -help 2>&1 | grep -q rawin && return 1 || return 2; }
+  { cat "$d/s"; sed -n 3p "$sig" | tr -d '\r' | sed 's/^trusted comment: //' | tr -d '\n'; } > "$d/t"
+  openssl pkeyutl -verify -pubin -inkey "$d/pk.pem" -rawin -in "$d/t" -sigfile "$d/global" >/dev/null 2>&1 || return 1
+  return 0
+}
+# check SHASUMS256.txt.minisig with whatever is here: minisign, OpenSSL 3, or the Elakyn already installed (update)
+verify_sums() { # dir url
+  local d="$1" url="$2" r
+  [ -n "$SIGN_PUBKEY" ] || return 0
+  if ! fetch "$url/SHASUMS256.txt.minisig" "$d/SHASUMS256.txt.minisig" 2>/dev/null; then
+    if [ -n "$REQ" ] && [ -n "$SIGNED_SINCE" ] && version_lt "$REQ" "$SIGNED_SINCE"; then
+      note "$REQ came out before releases were signed, so only its SHA-256 is checked."; return 0; fi
+    die "This release has no signature (SHASUMS256.txt.minisig), so I can't trust its checksums. Nothing was installed."
+  fi
+  mkdir -p "$d/sigcheck"
+  if command -v minisign >/dev/null 2>&1; then
+    minisign -Vqm "$d/SHASUMS256.txt" -x "$d/SHASUMS256.txt.minisig" -P "$SIGN_PUBKEY" >/dev/null 2>&1 \
+      || die "SHASUMS256.txt isn't signed by Elakyn's release key. The download isn't what was published, so I installed nothing."
+    ok "Signed by Elakyn's release key (minisign)"; return 0; fi
+  r=0; verify_openssl "$d/SHASUMS256.txt" "$d/SHASUMS256.txt.minisig" "$d/sigcheck" || r=$?
+  if [ "$r" = 0 ]; then ok "Signed by Elakyn's release key (OpenSSL)"; return 0; fi
+  [ "$r" = 1 ] && die "SHASUMS256.txt isn't signed by Elakyn's release key. The download isn't what was published, so I installed nothing."
+  if [ -n "${ELAKYN_VERIFY_BIN:-}" ] && [ -x "$ELAKYN_VERIFY_BIN" ]; then
+    "$ELAKYN_VERIFY_BIN" __verify-sig "$d/SHASUMS256.txt" "$d/SHASUMS256.txt.minisig" "$SIGN_PUBKEY" >/dev/null 2>&1 \
+      || die "SHASUMS256.txt isn't signed by Elakyn's release key. The download isn't what was published, so I installed nothing."
+    ok "Signed by Elakyn's release key (checked by the Elakyn you have)"; return 0; fi
+  [ -n "${ELAKYN_REQUIRE_SIGNATURE:-}" ] && die "I can't check the release signature here (no minisign, and no OpenSSL 3). Install minisign, then run this again."
+  note "I couldn't check the release signature here (no minisign, and no OpenSSL 3), so only the SHA-256 was checked. Install minisign to check it too."
 }
 
 # ---- the swap: a new symlink renamed over the old one (atomic), the previous target kept as elakyn.old
@@ -309,6 +371,7 @@ from_release() {
   [ -n "$IGNORED_BASE" ] && note "ELAKYN_BASE_URL looks like a model endpoint, so downloads come from GitHub. ELAKYN_RELEASE_URL points the installer elsewhere."
   say "Downloading Elakyn ${REQ:-($CHANNEL)} for $target"
   fetch "$url/SHASUMS256.txt" "$tmp/SHASUMS256.txt" || die "Couldn't download $url/SHASUMS256.txt.${REQ:+ Is $REQ a released version?}"
+  verify_sums "$tmp" "$url"
   fetch "$url/$asset" "$tmp/$asset" || die "Couldn't download $url/$asset. There may be no build for $target in this release."
   expected="$(awk -v f="$asset" '$2==f || $2=="*"f {print tolower($1); exit}' "$tmp/SHASUMS256.txt")"
   [ -n "$expected" ] || die "SHASUMS256.txt has no line for $asset, so I can't check it. Nothing was installed."

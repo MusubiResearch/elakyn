@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Signed releases.** `SHASUMS256.txt` is signed with Elakyn's release key (minisign), and the installer and `elakyn update` check that signature before they trust any checksum: with minisign, with OpenSSL 3, or with the Elakyn you already have. A release with no signature, or signed by another key, is refused and nothing is installed. Signing switches on with the first release after the key is set (see `docs/releasing.md`).
+
 ## 0.12.1 (2026-12-08)
 
 - **Hermes tools work from the prebuilt binary.** A binary installed with `install.sh` had no `hermes_host.py`, `relay.ts` or `bridge.ts` beside it, so Hermes tools, OpenCode, MCP servers with a checkpoint and checkpointed helpers couldn't start. The Hermes host now travels inside the binary (written owner-only to its own folder when it starts), and the binary runs the relay and bridge itself as `elakyn __relay` and `elakyn __bridge`.

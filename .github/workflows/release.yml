@@ -80,10 +80,24 @@ jobs:
         with: { ref: "${{ needs.admit.outputs.commit }}", persist-credentials: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { pattern: "elakyn-*", path: rel/latest/download, merge-multiple: true }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
       - name: install.sh, then run what it installed
         env: { WANT: "elakyn ${{ needs.admit.outputs.version }}" }
         run: |
           cd rel/latest/download && { command -v sha256sum >/dev/null && sha256sum elakyn-*.tar.gz || shasum -a 256 elakyn-*.tar.gz; } > SHASUMS256.txt && cd -
+          # on Linux, sign with a throwaway key and make the installer insist on it (real minisign, real format);
+          # then check the same signature with Kin's own verifier (node:crypto), which elakyn update falls back to
+          if command -v apt-get >/dev/null; then
+            sudo apt-get install -y -qq minisign >/dev/null
+            t="$(mktemp -d)"; minisign -G -W -f -p "$t/k.pub" -s "$t/k.key" >/dev/null
+            minisign -S -s "$t/k.key" -m rel/latest/download/SHASUMS256.txt -t "ci throwaway" >/dev/null
+            export ELAKYN_TEST_PUBKEY="$(sed -n 2p "$t/k.pub")" ELAKYN_REQUIRE_SIGNATURE=1
+            node --experimental-strip-types --no-warnings --input-type=module -e '
+              import { readFileSync } from "node:fs"; import { verifyMinisign } from "./packages/kin/src/signature.ts";
+              const d = "rel/latest/download/SHASUMS256.txt", r = verifyMinisign(readFileSync(d), readFileSync(d + ".minisig", "utf8"), process.env.ELAKYN_TEST_PUBKEY);
+              console.log("node:crypto verifier:", r); if (!r.ok) process.exit(1);'
+          fi
           export HOME="$(mktemp -d)" ELAKYN_RELEASE_URL="file://$PWD/rel"
           bash scripts/install.sh --non-interactive
           got="$("$HOME/.elakyn/bin/elakyn" --version)"; echo "$got"; [ "$got" = "$WANT" ]
@@ -103,6 +117,20 @@ jobs:
         run: |
           cd dist; n="$(ls elakyn-*.tar.gz | wc -l)"; [ "$n" -eq 9 ] || { echo "expected 9 builds, got $n"; exit 1; }
           sha256sum elakyn-*.tar.gz > SHASUMS256.txt; cat SHASUMS256.txt
+      - name: sign SHASUMS256.txt with the release key
+        # the key is passwordless (minisign -G -W) and lives only in this repo's secrets; install.sh pins its public half.
+        # Once install.sh has a key, an unsigned release would be refused by every installer, so a missing secret fails here.
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          V: ${{ needs.admit.outputs.version }}
+        run: |
+          pub="$(sed -n 's/^SIGN_PUBKEY="\(.*\)"$/\1/p' scripts/install.sh)"
+          if [ -z "$pub" ]; then echo "::notice::install.sh has no SIGN_PUBKEY yet, so this release isn't signed"; exit 0; fi
+          [ -n "$MINISIGN_SECRET_KEY" ] || { echo "::error::install.sh pins a release key but the MINISIGN_SECRET_KEY secret is missing"; exit 1; }
+          sudo apt-get install -y -qq minisign >/dev/null
+          k="$(mktemp)"; chmod 600 "$k"; printf '%s\n' "$MINISIGN_SECRET_KEY" > "$k"
+          minisign -S -s "$k" -m dist/SHASUMS256.txt -t "Elakyn $V SHASUMS256.txt" >/dev/null; rm -f "$k"
+          minisign -Vm dist/SHASUMS256.txt -P "$pub"
       - name: draft, upload, then publish as latest
         env:
           GH_TOKEN: ${{ github.token }}
