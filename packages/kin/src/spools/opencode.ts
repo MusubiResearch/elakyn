@@ -1,6 +1,8 @@
 // OpenCode, the first spool in the rack. MIT-licensed; driven headless over ACP (`opencode acp`), which starts its own
 // private server, needs no port, and exits when Kin closes stdin. It uses the provider logins OpenCode already has
-// (`opencode auth login`); its free models work with none.
+// (`opencode auth login`). Its free models (OPENCODE_FREE) work with no key, but only inside OpenCode itself, i.e. when
+// OpenCode runs as an agent here. They are not a free brain for Kin: OpenCode Zen answers a direct call from anything
+// else with FreeUsageLimitError, so Kin's brain on Zen needs an OpenCode Zen API key (/connect, `elakyn auth login`).
 import { AcpSpool, type AcpOptions } from "./acp.ts";
 import { harnessState, installRoot, modeFrom, type SandboxMode } from "../sandbox.ts";
 import { resolveBin } from "../safety.ts";
