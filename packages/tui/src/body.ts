@@ -2,9 +2,11 @@
 // is no per-organ command: the model asks for a tool by name, the registry routes it by capability (edit and search go
 // to the Hermes organ for now), and the one Gate asks on the approval card like everything else.
 import { relative } from "node:path";
-import { LspOrgan, lspFor, OpenCodeOrgan, McpOrgan, loadMcpServers, HelpersOrgan, hermesRunner, helperInstalled, routeChatJob, detect as detectSandbox, type Pool, type ModelProfile, type Route } from "../../kin/src/index.ts";
+import { LspOrgan, lspFor, OpenCodeOrgan, McpOrgan, loadMcpServers, mcpProfile, fenceFirst, clean, redactSecrets, HelpersOrgan, hermesRunner, helperInstalled, routeChatJob, detect as detectSandbox, type Pool, type ModelProfile, type Route } from "../../kin/src/index.ts";
 import { OrganRegistry, HermesOrgan, nameOf, type OrganStep, findHermesPython, turnNotes, webFromHome, plainWhy, abilities, loadWebChoice, webKeyId, builtOn, abilitySkills, stepVia, type AbilityRow, type CoreBridge, type Gate, type ModelLoop, type Msg, type CallResult, type Keyring, type SandboxMode } from "../../kin/src/index.ts";
-import type { App, AbilityDot, AgentRow } from "./app.ts";
+import { basename } from "node:path";
+import { mcpServers } from "./cli/scan.ts";
+import type { App, AbilityDot, AgentRow, McpRow, McpView } from "./app.ts";
 
 /** Which thread each tool step belongs to. kinTurn files the step here as it asks for it; the registry hands the same
  *  step back on its watch events (act passes it as the call's tag), so the agent list knows where an organ is working. */
@@ -49,6 +51,11 @@ export function toolSummary(name: string, r: CallResult): { ok: boolean; summary
   return { ok: r.ok, summary: "", output: r.text.slice(0, 4000) };
 }
 
+/** A coding agent, as the sidebar lists it: not an MCP server or a language server (those are parts Kin calls directly). */
+export const isAgent = (id: string) => !id.startsWith("mcp:") && !id.startsWith("lsp:");
+/** Its name in the sidebar. The helpers organ runs Hermes Agent (`hermes acp`) for hand_off, hence Hermes helpers. */
+export const agentName = (id: string) => id === "helpers" ? "Hermes helpers" : nameOf(id);
+
 /** The organs, started on first use. Missing Hermes, or no fence, means Kin answers without tools and says why once.
  *  why is the raw reason (it may name an organ, so it is for the journal and the details view); plain is what the user
  *  hears in chat, with no organ named. */
@@ -58,16 +65,47 @@ export class Body {
   onStep?: (e: OrganStep) => void;
   /** Agents looked for at start and not found here (not installed), with why. */
   private absent: { id: string; why: string }[] = [];
-  /** The sidebar's agents: every organ Kin drives, from the registry as it stands, plus the ones she looked for and
-   *  didn't find. Empty until her tools have started (they start on first use). */
+  /** The sidebar's agents: the coding agents Kin drives (Hermes Agent, OpenCode, and the Hermes helpers behind hand_off),
+   *  from the registry as it stands, plus the ones she looked for and didn't find. MCP servers and language servers are
+   *  parts, not agents: /mcp lists the MCP servers. Empty until her tools have started (they start on first use). */
   agents(): AgentRow[] {
     if (!this.registry && !this.why) return [];
     const fence = (p: { fenced: boolean; fence?: { backend: string; mode: string } }) => p.fenced ? `fenced (${p.fence?.backend ?? "?"}${p.fence?.mode && p.fence.mode !== "workspace" ? ", " + p.fence.mode : ""})` : "unfenced";
     const off = !this.registry && plainWhy(this.why).status === "warn"; // tools off for this launch: everything is off, not broken
-    const live: AgentRow[] = (this.lastParts ?? []).map(p => ({ id: p.id, name: nameOf(p.id), state: off ? "off" : p.up ? "up" : "down", why: p.up ? undefined : p.why, fence: p.up ? fence(p) : undefined }));
+    const live: AgentRow[] = (this.lastParts ?? []).filter(p => isAgent(p.id)).map(p => ({ id: p.id, name: agentName(p.id), state: off ? "off" : p.up ? "up" : "down", why: p.up ? undefined : p.why, fence: p.up ? fence(p) : undefined }));
     return [...live, ...this.absent.filter(a => !live.some(l => l.id === a.id)).map(a => ({ id: a.id, name: nameOf(a.id), state: off ? "off" as const : "missing" as const, why: a.why }))];
   }
   private lastParts?: ReturnType<OrganRegistry["parts"]>;
+  /** /mcp: every MCP server Kin knows (~/.elakyn/mcp.json, read now), its state from the registry, its tools, and the
+   *  route a call takes. The route is what the code does, not a guess: Kin's own MCP client (McpOrgan, kin/src/organs/
+   *  mcp.ts) starts the server over stdio inside her fence, and every call goes through the registry's one door, which
+   *  runs her Gate first (organs/registry.ts call()). Network is none, or the checkpoint profile its entry names. Hermes
+   *  Agent's host loads no MCP (organs/hermes_host.py), Kin uses only OpenCode's /find endpoints (organs/opencode.ts), and
+   *  helpers start with mcpServers: [] (spools/acp.ts), so no MCP tool reaches Kin through them. Never shows env or args. */
+  mcp(): McpView {
+    const m = loadMcpServers(this.o.home), parts = new Map((this.lastParts ?? []).filter(p => p.id.startsWith("mcp:")).map(p => [p.id.slice(4), p]));
+    const off = !this.registry && this.why && plainWhy(this.why).status === "warn" ? this.why : undefined; // tools off or folder not trusted
+    // not up yet: the fence it would get, by the same check McpOrgan.start() runs (fence.ts fenceFirst)
+    let plan: string | undefined; const planned = () => plan ??= (() => { const d = detectSandbox(), v = fenceFirst({ spool: "it", mode: this.o.sandbox(), unsafe: this.o.unsafe, backend: d.backend, detail: d.detail });
+      return !v.ok ? "won't start without a fence" : v.fenced ? `fenced (${d.backend}) when it runs` : "unfenced when it runs"; })();
+    const views = new Map((this.registry?.tools("other") ?? []).map(t => [t.name, t.description]));
+    const rows: McpRow[] = [...new Set([...Object.keys(m.servers), ...parts.keys()])].map(name => {
+      const c = m.servers[name], p = parts.get(name), prof = c ? mcpProfile(c) : undefined;
+      const net = !c ? "no longer in mcp.json" : prof ? `network via Kin's checkpoint (${prof})` : "no network";
+      const state: McpRow["state"] = p?.up ? "up" : off ? "off" : !p || /not started/i.test(p.why) ? "not started" : "down";
+      const fence = p?.up ? (p.fenced ? `fenced (${p.fence?.backend ?? "?"}${p.fence?.mode && p.fence.mode !== "workspace" ? ", " + p.fence.mode : ""})` : "unfenced") : p?.fence ? `fenced (${p.fence.backend})` : planned();
+      const why = state === "up" ? undefined : state === "off" ? plainWhy(off).line : state === "not started" ? undefined : p?.why;
+      const fix = state === "up" ? undefined : state === "off" ? plainWhy(off).fix : state === "not started" ? "It starts with my tools, the first time you ask me something." : plainWhy(p?.why).fix;
+      const tools = (p?.up ? p.tools : []).map(t => ({ name: t.startsWith(name + "_") ? t.slice(name.length + 1) : t, about: views.get(t)?.replace(/^\[[^\]]*\]\s*/, "").split("\n")[0].slice(0, 160) || undefined }));
+      return { id: `mcp:${name}`, name, state, why: why && redactSecrets(clean(why)), fix, tools, command: c ? basename(c.command) : undefined,
+        route: `via Kin · ${fence} · ${net} · through the Gate` };
+    });
+    const error = m.error ? `mcp.json has a mistake, so none of its servers start: ${redactSecrets(clean(m.error)).replace(/"[^"]*"/g, "…").slice(0, 120)}` : undefined;
+    // MCP servers the agents have in their own configs (names only, as setup's scan reads them). Kin starts Hermes Agent's
+    // and OpenCode's tools without MCP, so none of these reach her; saying so is the truthful route for them.
+    const elsewhere = (["hermes", "opencode"] as const).map(id => ({ agent: nameOf(id), names: mcpServers(id, this.o.userHome).map(n => clean(n).slice(0, 32)) })).filter(x => x.names.length);
+    return { rows, error, elsewhere, source: "~/.elakyn/mcp.json", note: "Kin starts and calls each one herself; none come through Hermes Agent or OpenCode." };
+  }
   get plain(): string { const p = plainWhy(this.why); return `${p.line}. ${p.fix}`; }
   /** The sidebar's summary: one dot per ability, from the registry as it stands (empty until the organs have started). */
   summary(): AbilityDot[] {
@@ -80,6 +118,7 @@ export class Body {
   webOn = false; private starting?: Promise<void>;
   /** quietTrust: check folder trust without asking (doctor); the app asks, through the Gate, before her tools start. */
   private o: { core: CoreBridge; gate: Gate; cwd: string; home: string; keyring?: Keyring; sandbox: () => SandboxMode; unsafe: boolean; env?: NodeJS.ProcessEnv; quietTrust?: boolean;
+    /** Your own home, where the agents keep their configs (for /mcp's names-only look at their MCP servers). */ userHome?: string;
     /** Helpers for hand_off: the shared pool, Kin's own model as a profile, and how a model ref is routed. */
     helpers?: { pool?: Pool; own: () => ModelProfile; route: (ref: string) => Route } };
   get cwd() { return this.o.cwd; }

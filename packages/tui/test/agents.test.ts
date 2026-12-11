@@ -7,24 +7,52 @@ import { OrganRegistry, DevCore, Gate, type Organ, type OrganTool, type OrganSte
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 const rows = () => [
   { id: "hermes", name: "Hermes Agent", state: "up" as const, fence: "fenced (bwrap)" },
-  { id: "opencode", name: "OpenCode", state: "missing" as const, why: "OpenCode isn't installed" },
-  { id: "mcp:github", name: "github (MCP)", state: "down" as const, why: "it stopped answering" },
+  { id: "opencode", name: "OpenCode", state: "down" as const, why: "it stopped answering" },
 ];
 
-test("the sidebar lists each agent and its state changes with its steps", async () => {
+// the sidebar's column: everything left of its right border, one string per screen row
+const side = (f: string) => f.split("\n").map(l => l.slice(0, Math.max(0, l.indexOf("│")))).filter(Boolean);
+
+test("the sidebar lists each agent; a working one gets one short line on its task, idle adds nothing", async () => {
   const t = await createTestRenderer({ width: 120, height: 34 });
   const app = new App(t.renderer, { onSubmit: () => {} });
   await t.flush(); expect(t.captureCharFrame()).toContain("AGENTS".toLowerCase());
   expect(t.captureCharFrame()).toContain("start on first use");
-  app.setAgents(rows()); await t.flush();
-  let f = t.captureCharFrame();
-  expect(f).toContain("Hermes Agent"); expect(f).toContain("OpenCode"); expect(f).toContain("not installed"); expect(f).toContain("github (MCP)"); expect(f).toContain("down");
-  expect(app.agentState("hermes")).toBe("idle"); expect(app.agentState("opencode")).toBe("missing"); expect(app.agentState("mcp:github")).toBe("down");
+  app.setAgents([...rows(), { id: "helpers", name: "Hermes helpers", state: "missing", why: "not installed" }]); await t.flush();
+  let f = t.captureCharFrame(), col = side(f);
+  expect(f).toContain("Hermes Agent"); expect(f).toContain("OpenCode"); expect(f).toContain("down"); expect(f).toContain("not installed");
+  expect(app.agentState("hermes")).toBe("idle"); expect(app.agentState("opencode")).toBe("down");
+  const at = col.findIndex(l => l.includes("Hermes Agent")); expect(col[at + 1]).toContain("OpenCode"); // idle: nothing under it
   const s = app.agentStep("hermes", { label: "run", detail: "npm test", thread: "main" }); await t.flush();
-  f = t.captureCharFrame(); expect(app.agentState("hermes")).toBe("working"); expect(f).toContain("run npm test"); expect(f).toContain("in main");
-  s.output("\x1b[31mok 12 tests\x1b[0m\n"); s.done(true, "exit 0", "via Hermes Agent, fenced (bwrap), 1.2s · journal #42"); await t.flush();
+  f = t.captureCharFrame(); col = side(f); expect(app.agentState("hermes")).toBe("working");
+  let i = col.findIndex(l => l.includes("Hermes Agent"));
+  expect(col[i + 1].trim()).toBe("run npm test"); expect(col[i + 2]).toContain("OpenCode"); // one line, and "· main" doesn't fit
+  expect(f).not.toContain("in main"); // no separate thread line
+  s.done(true, "exit 0", "");
+  const short = app.agentStep("hermes", { label: "run", detail: "ls", thread: "main" }); await t.flush();
+  col = side(t.captureCharFrame()); i = col.findIndex(l => l.includes("Hermes Agent"));
+  expect(col[i + 1].trim()).toBe("run ls · main"); // the thread fits, so it joins the same line
+  short.done(true, "exit 0", "");
+  const again = app.agentStep("hermes", { label: "run", detail: "npm test", thread: "main" }); await t.flush();
+  // a long task is cut to the sidebar's width with an ellipsis, and the thread is left off rather than wrapped
+  const long = app.agentStep("hermes", { label: "edit", detail: "packages/tui/src/some/really/long/path/AGENTS.md", thread: "docs" }); await t.flush();
+  col = side(t.captureCharFrame()); const j = col.findIndex(l => l.includes("Hermes Agent"));
+  expect(col[j + 1]).toContain("edit packages/"); expect(col[j + 1]).toContain("…"); expect(col[j + 1]).not.toContain("docs");
+  expect(col[j + 2]).not.toContain("tui/src"); // still one line
+  long.done(true, "edited", "");
+  again.output("\x1b[31mok 12 tests\x1b[0m\n"); again.done(true, "exit 0", "via Hermes Agent, fenced (bwrap), 1.2s · journal #42"); await t.flush();
   f = t.captureCharFrame(); expect(app.agentState("hermes")).toBe("idle"); expect(f).not.toContain("run npm test");
   app.stop(); await t.dispose();
+});
+
+test("an MCP server's step never shows in the agents sidebar", async () => {
+  const t = await createTestRenderer({ width: 120, height: 34 });
+  const app = new App(t.renderer, { onSubmit: () => {} }); app.setAgents(rows()); await t.flush();
+  const s = app.agentStep("mcp:github", { label: "github list issues", tool: "github_list_issues", thread: "main" }); await t.flush();
+  const col = side(t.captureCharFrame()).join("\n");
+  expect(col).not.toContain("github"); expect(app.agentRows.map(a => a.id)).toEqual(["hermes", "opencode"]);
+  expect(app.openAgent("github")).toBe(false); // /agent is for agents only
+  s.done(true, "", ""); app.stop(); await t.dispose();
 });
 
 test("a double-click opens the read-only view, it follows the step live, and esc closes it", async () => {
@@ -55,7 +83,7 @@ test("one click only selects; /agent by name opens it; a Gate question closes th
   await t.mockMouse.click(lines[y].indexOf("OpenCode"), y); await t.flush(); expect(app.agentOpen).toBeUndefined();
   expect(app.openAgent("nobody")).toBe(false);
   expect(app.openAgent("hermes")).toBe(true); await t.flush(); expect(t.captureCharFrame()).toContain("Nothing yet this launch");
-  expect(app.openAgent("github")).toBe(true); await t.flush(); expect(app.agentOpen).toBe("mcp:github"); expect(t.captureCharFrame()).toContain("it stopped answering");
+  expect(app.openAgent("opencode")).toBe(true); await t.flush(); expect(app.agentOpen).toBe("opencode"); expect(t.captureCharFrame()).toContain("it stopped answering");
   const p = app.ask("run npm publish", "I'd like to run a command."); await t.flush();
   expect(app.agentOpen).toBeUndefined(); expect(t.captureCharFrame()).toContain("Needs your OK");
   t.mockInput.pressKey("d"); expect(await p).toBe("deny");
@@ -96,7 +124,7 @@ test("a real step: registry watch → thread → sidebar row, then the view show
   const loop = { act: async (h: any, r: any, ev: any, signal: any) => (await import("../../kin/src/act.ts")).act({ brain: brain as any, messages: h, registry: r, core, events: ev, signal }) } as any;
   const done = kinTurn({ app, thread: "build", loop, registry: reg, history: [{ role: "user", content: "test it" }] });
   for (let i = 0; i < 50 && !organ.release; i++) await wait(5);
-  await t.flush(); expect(app.agentState("hermes")).toBe("working"); let f = t.captureCharFrame(); expect(f).toContain("run npm test"); expect(f).toContain("in build");
+  await t.flush(); expect(app.agentState("hermes")).toBe("working"); let f = t.captureCharFrame(); expect(side(f).find(l => l.includes("run npm test"))?.trim()).toBe("run npm test");
   app.openAgent("Hermes Agent"); organ.release!(); await done; await wait(30); await t.flush();
   f = t.captureCharFrame(); expect(app.agentState("hermes")).toBe("idle"); expect(f).toMatch(/journal #\d+/); expect(f).toContain("12 pass"); expect(f).not.toContain("\x1b"); expect(f).not.toContain("52;c");
   app.closeAgent(); await reg.stop(); app.stop(); await t.dispose();

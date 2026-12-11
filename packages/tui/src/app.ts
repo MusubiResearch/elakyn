@@ -9,8 +9,9 @@
 // and Kin's spindle in the sidebar, whose thread turns while she works.
 // v0.6: threads run in parallel (each its own queue, stop and status), a dashboard of every thread (ctrl+\\) with peek,
 // reply and dispatch (after Grok Build's Agent Dashboard), saved sessions you can resume (ctrl+r), and a compact spindle.
-// Agents at a glance: the sidebar lists the agents Kin drives (organs: Hermes Agent, OpenCode, MCP servers) with what each
-// is doing now, and a read-only view of one at work (click twice, /agents, /agent <name>). Kin keeps the keys.
+// Agents at a glance: the sidebar lists the coding agents Kin drives (Hermes Agent, OpenCode) with one short line on what
+// each is doing now, and a read-only view of one at work (click twice, /agents, /agent <name>). Kin keeps the keys.
+// MCP servers aren't agents: /mcp opens a read-only popup of each one, its tools, and the route a call takes.
 // Every tween is time-based on the one clock and stops when nothing moves; ELAKYN_MOTION=off makes them instant.
 import { BoxRenderable, TextRenderable, ScrollBoxRenderable, InputRenderable, InputRenderableEvents, MarkdownRenderable, SyntaxStyle,
   TextAttributes, StyledText, t, fg, bg, bold, type CliRenderer, type TextChunk } from "@opentui/core";
@@ -47,14 +48,20 @@ export interface SessionRow { id: string; title: string; age: string; turns: num
 export type ThreadState = "needs" | "working" | "done" | "idle";
 export interface PlanItem { text: string; state: "pending" | "active" | "done" }
 export type DiffInput = string | { before: string; after: string };
-/** One agent (an organ or spool Kin drives: Hermes Agent, OpenCode, an MCP server) as the sidebar lists it. up: its tools
+/** One coding agent Kin drives (Hermes Agent, OpenCode; never an MCP or language server) as the sidebar lists it. up: its tools
  *  are live; down: it was tried and isn't answering; missing: not installed here; off: turned off for this launch.
  *  Whether it is working right now comes from its steps (agentStep), never from this row. */
 export interface AgentRow { id: string; name: string; state: "up" | "down" | "missing" | "off"; why?: string; fence?: string }
 export type AgentState = "working" | "idle" | "down" | "missing" | "off";
 /** A step an agent is running, as the agent view shows it. The output lands when the organ answers (organs reply once). */
 export interface AgentStepHandle { output(text: string): void; /** ms: how long the organ took, as the journal recorded it */ done(ok?: boolean, summary?: string, via?: string, ms?: number): void }
-interface AgentStep { n: number; label: string; detail: string; thread?: string; start: number; end?: number; ok?: boolean; summary: string; out: string[]; via: string }
+/** One MCP server as /mcp shows it. route: how a call to it travels, worded by the caller from the code that runs it
+ *  (body.ts mcp()). tools: its own tool names, with the server's one-line description when it gave one. Never env values. */
+export interface McpRow { id: string; name: string; state: "up" | "down" | "not started" | "off"; why?: string; fix?: string; route: string; tools: { name: string; about?: string }[]; command?: string }
+/** What /mcp shows: the servers, where they come from, one line on what else could bring MCP here, and a config error. */
+export interface McpView { rows: McpRow[]; source: string; note?: string; error?: string;
+  /** MCP servers an agent has in its own config (names only) that Kin doesn't reach. */ elsewhere?: { agent: string; names: string[] }[] }
+interface AgentStep { n: number; label: string; detail: string; tool?: string; thread?: string; start: number; end?: number; ok?: boolean; summary: string; out: string[]; via: string }
 
 const st = (chunks: TextChunk[]) => new StyledText(chunks);
 const ANSWERS: { a: Answer; label: string }[] = [{ a: "once", label: "Allow once" }, { a: "always", label: "Always" }, { a: "deny", label: "Deny" }];
@@ -86,6 +93,8 @@ export class App {
   private agentList!: TextRenderable; private agents: AgentRow[] = []; private agentEmpty = "start on first use"; private agentLog = new Map<string, AgentStep[]>();
   private agentLines: (string | undefined)[] = []; private agentSel?: string; private lastClick = { id: "", at: 0 }; private stepNo = 0;
   private aview?: { id: string; box: BoxRenderable; head: TextRenderable; sub: TextRenderable; feed: ScrollBoxRenderable; rows: Map<AgentStep, TextRenderable>; stop?: () => void };
+  // /mcp: the MCP servers Kin knows, read-only
+  private mcpData: McpView = { rows: [], source: "" }; private mview?: { box: BoxRenderable; text: TextRenderable; at: number; open: Set<string> };
 
   constructor(r: CliRenderer, h: Handlers) {
     this.r = r; this.h = h; r.setBackgroundColor(theme.bg); this.style = SyntaxStyle.fromStyles(md() as any, (r as any).nativeScene);
@@ -107,7 +116,7 @@ export class App {
     this.spindleText = new TextRenderable(r, { content: "" }); this.side.add(this.spindleText);
     this.side.add(label("THREADS")); this.side.add(this.threadList); this.side.add(label("AGENTS")); this.side.add(this.agentList); this.side.add(label("CAN DO")); this.side.add(this.abilityList);
     this.body.add(this.side); this.fit();
-    (r as any).on?.("resize", () => { this.fit(); this.paintThreads(); this.paintAgents(); this.paintMark(); this.paintDash(); this.paintStatus(); });
+    (r as any).on?.("resize", () => { this.fit(); this.paintThreads(); this.paintAgents(); this.paintMcp(); this.paintMark(); this.paintDash(); this.paintStatus(); });
 
     this.planBox = new BoxRenderable(r, { flexDirection: "column", marginLeft: 2, marginRight: 2, paddingLeft: 2, paddingRight: 1, border: ["left"], borderColor: theme.lineHi, flexShrink: 0, marginBottom: 1 });
     this.planText = new TextRenderable(r, { content: "" }); this.planBox.add(this.planText); this.planBox.visible = false;
@@ -153,7 +162,7 @@ export class App {
     const working = this.labels.size > 0 || this.busyT.size > 0 || this.st.idle !== "awake" || this.agentsBusy();
     const n = this.busyT.size, label = this.busyLabel || (n > 1 ? `${n} threads working` : n ? "working" : this.st.idle);
     this.spindleText.content = st([fg(theme.text)(bold("Kin")), fg(theme.bg)("\n"), fg(working ? theme.warn : theme.dim)(label.slice(0, Math.max(8, this.sideW - 5)))]);
-    if (working && !this.spinAnim) { let last = 0; this.spinAnim = this.anim(() => { const k = Math.floor(Date.now() / 140); if (k !== last) { last = k; this.spin = (this.spin + 1) % 6; this.paintStatus(); this.paintThreads(); this.paintAgents(); this.paintDash(); } }); }
+    if (working && !this.spinAnim) { let last = 0; this.spinAnim = this.anim(() => { const k = Math.floor(Date.now() / 140); if (k !== last) { last = k; this.spin = (this.spin + 1) % 6; this.paintStatus(); this.paintThreads(); this.paintAgents(); this.paintMcp(); this.paintDash(); } }); }
     if (!working && this.spinAnim) { this.spinAnim(); this.spinAnim = undefined; }
   }
   /** The spindle at its smallest, lying on its side (╺▐█▌╸): the only place the mark shows in a session, and only
@@ -487,7 +496,7 @@ export class App {
   /** ←/→ to choose, enter to confirm; o / a / d work as shortcuts. Typing is held until you answer.
    *  Pass a diff and the card shows the exact change you're approving. */
   ask(what: string, why: string, opts: { diff?: { path: string; patch: DiffInput }; mark?: string } = {}): Promise<Answer> {
-    this.closeAgent(false); this.closePalette(false); this.composer.close(); this.composer.blur(); this.composer.locked = true;
+    this.closeAgent(false); this.closeMcp(false); this.closePalette(false); this.composer.close(); this.composer.blur(); this.composer.locked = true;
     const card = new BoxRenderable(this.r, { flexDirection: "column", border: true, borderStyle: "rounded", borderColor: theme.warn, backgroundColor: theme.raised,
       paddingLeft: 2, paddingRight: 2, marginTop: 1, gap: 1, title: " Needs your OK ", titleColor: theme.warn });
     card.add(new TextRenderable(this.r, { content: why, fg: theme.text, wrapMode: "word" }));
@@ -521,7 +530,7 @@ export class App {
   /** Asks for a secret in its own overlay. Typed or pasted text shows as dots, is held only in this closure,
    *  and resolves once; esc resolves undefined. It never touches the composer, history, sessions or journal. */
   secret(title: string, why: string): Promise<string | undefined> {
-    this.closeAgent(false); this.closePalette(false); this.composer.close(); this.composer.blur(); this.composer.locked = true;
+    this.closeAgent(false); this.closeMcp(false); this.closePalette(false); this.composer.close(); this.composer.blur(); this.composer.locked = true;
     const box = new BoxRenderable(this.r, { position: "absolute", top: 3, left: "20%", width: "60%", zIndex: 110, flexDirection: "column", gap: 1,
       border: true, borderStyle: "rounded", borderColor: theme.lineHi, backgroundColor: theme.raised, paddingLeft: 2, paddingRight: 2, title: ` ${title} `, titleColor: theme.text });
     box.add(new TextRenderable(this.r, { content: why, fg: theme.soft, wrapMode: "word" }));
@@ -610,7 +619,7 @@ export class App {
   // type to reply to that thread (a busy one queues it). On "+ New thread", typing dispatches a fresh thread
   // that runs in the background while you keep going. enter on an empty box opens the row; esc closes.
   openDash() {
-    if (this.dash) return this.closeDash(); this.closeAgent(false); this.closePalette(false); this.composer.close(); this.composer.blur();
+    if (this.dash) return this.closeDash(); this.closeAgent(false); this.closeMcp(false); this.closePalette(false); this.composer.close(); this.composer.blur();
     const box = new BoxRenderable(this.r, { position: "absolute", top: 0, left: 0, width: "100%", height: "100%", zIndex: 80, flexDirection: "column", backgroundColor: theme.bg, paddingLeft: 3, paddingRight: 3, paddingTop: 1 });
     const head = new TextRenderable(this.r, { content: "", height: 1 });
     const list = new TextRenderable(this.r, { content: "", flexGrow: 1, marginTop: 1 });
@@ -713,20 +722,23 @@ export class App {
   private agentOn(thread: string) { for (const [id, l] of this.agentLog) if (l.some(s => s.end === undefined && s.thread === thread)) return this.agents.find(a => a.id === id)?.name ?? id; }
   private agentName(id: string) { return this.agents.find(a => a.id === id)?.name ?? clean(id); }
   /** An agent started a step (after the Gate said yes). Its row turns to working until done(). */
-  agentStep(id: string, o: { label: string; detail?: string; thread?: string }): AgentStepHandle {
+  agentStep(id: string, o: { label: string; detail?: string; thread?: string; /** the tool's own name (for /mcp's "calling") */ tool?: string }): AgentStepHandle {
     const log = this.agentLog.get(id) ?? (this.agentLog.set(id, []), this.agentLog.get(id)!);
-    const s: AgentStep = { n: ++this.stepNo, label: clean(o.label), detail: clean(o.detail ?? ""), thread: o.thread, start: Date.now(), summary: "", out: [], via: "" };
+    const s: AgentStep = { n: ++this.stepNo, label: clean(o.label), detail: clean(o.detail ?? ""), tool: o.tool && clean(o.tool), thread: o.thread, start: Date.now(), summary: "", out: [], via: "" };
     log.push(s); if (log.length > 200) log.splice(0, log.length - 200);
-    const paint = () => { this.paintAgents(); this.paintAgentView(s); this.paintDash(); };
+    const paint = () => { this.paintAgents(); this.paintAgentView(s); this.paintMcp(); this.paintDash(); };
     this.paintMark(); paint();
     return {
       output: t => { s.out.push(...clean(t).replace(/\n$/, "").split("\n")); if (s.out.length > 400) s.out.splice(0, s.out.length - 400); paint(); },
       done: (ok = true, summary = "", via = "", ms?: number) => { if (s.end !== undefined) return; s.end = Date.now(); if (typeof ms === "number") s.start = s.end - ms; s.ok = ok; s.summary = clean(summary); s.via = clean(via); paint(); this.paintMark(); },
     };
   }
+  /** One row per agent: a dot and its name, then (only while it works) one dim line on what it's doing, cut to the
+   *  sidebar's width. Its thread joins that line only when the whole line fits. Idle adds nothing; not installed, off or
+   *  down add one short word. */
   private paintAgents() {
     if (!this.agentList) return;
-    const w = Math.max(10, this.sideW - 4), cut = (x: string, n: number) => x.length > n ? x.slice(0, n - 1) + "…" : x;
+    const w = Math.max(10, this.sideW - 4), cut = (x: string, n: number) => x.length > n ? x.slice(0, Math.max(0, n - 1)) + "…" : x;
     const lines: TextChunk[] = []; const map: (string | undefined)[] = [];
     const line = (id: string | undefined, chunks: TextChunk[]) => { if (map.length) lines.push(fg(theme.bg)("\n")); lines.push(...chunks); map.push(id); };
     if (!this.agents.length) line(undefined, [fg(theme.faint)(this.agentEmpty)]);
@@ -735,9 +747,9 @@ export class App {
       const dot = st8 === "working" ? fg(theme.warn)(SPIN[this.frame % SPIN.length]) : st8 === "idle" ? fg(theme.ok)("●") : st8 === "off" ? fg(theme.faint)("·") : fg(theme.kin)("○");
       const nc = sel ? theme.text : st8 === "working" || st8 === "idle" ? theme.soft : theme.dim, nm = cut(a.name, w - 2);
       line(a.id, [dot, fg(nc)(" "), fg(nc)(sel ? bold(nm) : nm)]);
-      if (st8 === "working") { const run = this.running(a.id), s = run[run.length - 1];
-        line(a.id, [fg(theme.faint)("  "), fg(theme.warn)(cut(`${s.label} ${s.detail}`.trim(), w - 2))]);
-        line(a.id, [fg(theme.dim)("  " + cut(`${s.thread ? "in " + s.thread : ""}${run.length > 1 ? ` +${run.length - 1}` : ""}`, w - 2))]); }
+      if (st8 === "working") { const run = this.running(a.id), s = run[run.length - 1], room = w - 2;
+        const task = `${s.label} ${s.detail}`.trim() + (run.length > 1 ? ` +${run.length - 1}` : ""), withThread = s.thread ? `${task} · ${s.thread}` : task;
+        line(a.id, [fg(theme.dim)("  " + (withThread.length <= room ? withThread : cut(task, room)))]); }
       else if (st8 !== "idle") line(a.id, [fg(theme.faint)("  " + (st8 === "missing" ? "not installed" : st8 === "off" ? "off" : "down"))]);
     }
     this.agentLines = map; this.agentList.content = st(lines);
@@ -751,10 +763,10 @@ export class App {
   /** Open one agent's read-only view, by id or name (any case; "hermes" finds Hermes Agent). false when none matches. */
   openAgent(q: string): boolean {
     const k = q.trim().toLowerCase(); if (!k) return false;
-    const a = this.agents.find(x => x.id.toLowerCase() === k || x.name.toLowerCase() === k) ?? this.agents.find(x => x.name.toLowerCase().startsWith(k) || x.id.toLowerCase().startsWith(k) || x.id.toLowerCase() === "mcp:" + k);
+    const a = this.agents.find(x => x.id.toLowerCase() === k || x.name.toLowerCase() === k) ?? this.agents.find(x => x.name.toLowerCase().startsWith(k) || x.id.toLowerCase().startsWith(k));
     if (!a) return false;
     if (this.pending || this.secretP) return false; // a question waiting on you comes first
-    this.closeAgent(false); this.closeDash(); this.closePalette(false); this.composer.close(); this.composer.blur();
+    this.closeAgent(false); this.closeMcp(false); this.closeDash(); this.closePalette(false); this.composer.close(); this.composer.blur();
     const box = new BoxRenderable(this.r, { position: "absolute", top: 0, left: 0, width: "100%", height: "100%", zIndex: 85, flexDirection: "column", backgroundColor: theme.bg, paddingLeft: 3, paddingRight: 3, paddingTop: 1 });
     const head = new TextRenderable(this.r, { content: "", height: 1 }), sub = new TextRenderable(this.r, { content: "", height: 1 });
     const feed = new ScrollBoxRenderable(this.r, { flexGrow: 1, stickyScroll: true, stickyStart: "bottom", backgroundColor: theme.bg, marginTop: 1,
@@ -801,6 +813,72 @@ export class App {
     if (!run.length && v.stop) { v.stop(); v.stop = undefined; }
   }
 
+  // ---------- /mcp: every MCP server Kin knows, its tools, and the route a call takes (read-only) ----------
+  /** What /mcp shows. The caller words each route from the code that runs it; here it is only cleaned and painted. */
+  setMcp(v: McpView) {
+    const c = (x?: string) => x === undefined ? undefined : clean(x);
+    this.mcpData = { source: clean(v.source), note: c(v.note), error: c(v.error), elsewhere: v.elsewhere?.map(x => ({ agent: clean(x.agent), names: x.names.map(clean) })),
+      rows: v.rows.map(r => ({ ...r, name: clean(r.name), why: c(r.why), fix: c(r.fix), route: clean(r.route), command: c(r.command), tools: r.tools.map(x => ({ name: clean(x.name), about: c(x.about) })) })) };
+    if (this.mview) this.mview.at = Math.min(this.mview.at, Math.max(0, this.mcpData.rows.length - 1));
+    this.paintMcp();
+  }
+  get mcpRows() { return this.mcpData.rows.map(r => ({ ...r })); }
+  /** The popup. ↑↓ picks a server, enter (or →) shows its tools, esc closes. Nothing here reaches a server. */
+  openMcp() {
+    if (this.pending || this.secretP) return false;
+    this.closeMcp(false); this.closeAgent(false); this.closeDash(); this.closePalette(false); this.composer.close(); this.composer.blur();
+    const box = new BoxRenderable(this.r, { position: "absolute", top: 2, left: "8%", width: "84%", zIndex: 95, flexDirection: "column",
+      border: true, borderStyle: "rounded", borderColor: theme.lineHi, backgroundColor: theme.raised, paddingLeft: 2, paddingRight: 2, title: " MCP servers ", titleColor: theme.text });
+    const text = new TextRenderable(this.r, { content: "", bg: theme.raised } as any); box.add(text); this.r.root.add(box);
+    this.mview = { box, text, at: 0, open: new Set() }; this.paintMcp(); this.paintStatus(); return true;
+  }
+  closeMcp(refocus = true) { const v = this.mview; if (!v) return; this.mview = undefined; this.r.root.remove(v.box); v.box.destroyRecursively(); if (refocus) setTimeout(() => this.composer.focus(), 0); this.paintStatus(); }
+  get mcpOpen() { return !!this.mview; }
+  private mcpKey(k: any, eat: () => void) {
+    const v = this.mview!, n = this.mcpData.rows.length; eat();
+    if (k.name === "escape" || k.name === "q") return this.closeMcp();
+    if (k.name === "up" || k.name === "down") { if (n) v.at = (v.at + (k.name === "up" ? n - 1 : 1)) % n; return this.paintMcp(); }
+    const row = this.mcpData.rows[v.at]; if (!row) return;
+    if (k.name === "return" || k.name === "enter" || k.name === "space" || k.name === "right" || k.name === "left") {
+      if (k.name === "left" || (v.open.has(row.id) && k.name !== "right")) v.open.delete(row.id); else v.open.add(row.id); this.paintMcp(); }
+  }
+  private paintMcp() {
+    const v = this.mview; if (!v) return; const d = this.mcpData;
+    const W = Math.max(30, Math.floor(this.r.width * 0.84) - 6), cut = (x: string, n: number) => x.length > n ? x.slice(0, Math.max(0, n - 1)) + "…" : x;
+    const out: TextChunk[] = []; const nl = () => out.push(fg(theme.raised)("\n"));
+    out.push(fg(theme.soft)(cut(`from ${d.source} · read-only`, W)));
+    if (d.note) { nl(); out.push(fg(theme.dim)(cut(d.note, W))); }
+    if (d.error) { nl(); out.push(fg(theme.kin)(cut(d.error, W))); }
+    nl();
+    if (!d.rows.length) { nl(); out.push(fg(theme.dim)(cut(d.error ? "No servers from it can start until it's fixed." : `No MCP servers yet. Add one to ${d.source}.`, W))); }
+    d.rows.forEach((r, i) => {
+      const on = i === v.at, open = v.open.has(r.id), run = this.running(r.id), call = run.at(-1);
+      const dot = call ? fg(theme.warn)(SPIN[this.frame % SPIN.length]) : r.state === "up" ? fg(theme.ok)("●") : r.state === "down" ? fg(theme.kin)("○") : fg(theme.faint)("·");
+      const n = r.tools.length, count = r.state === "up" ? `${n} tool${n === 1 ? "" : "s"}` : "";
+      nl(); out.push(fg(on ? theme.kin : theme.raised)("▍ "), dot, fg(theme.soft)(" "), fg(on ? theme.text : theme.soft)(on ? bold(cut(r.name, 24)) : cut(r.name, 24)),
+        fg(theme.faint)("  "), fg(r.state === "up" ? theme.ok : r.state === "down" ? theme.kin : theme.dim)(r.state), fg(theme.faint)(count ? "  ·  " + count : ""),
+        fg(theme.faint)(n && r.state === "up" ? (open ? "  ▾" : "  ▸") : ""));
+      // the route wraps at its " · " joints rather than losing its end (the Gate is the part that matters most)
+      const route: string[] = []; for (const part of r.route.split(" · ")) { const last = route.length - 1;
+        if (last >= 0 && route[last].length + 3 + part.length <= W - 4) route[last] += " · " + part; else route.push(part); }
+      route.forEach((x, j) => { nl(); out.push(fg(theme.dim)((j ? "      · " : "    ") + cut(x, W - (j ? 8 : 4)))); });
+      if (call) { const name = call.tool ? (call.tool.startsWith(r.name + "_") ? call.tool.slice(r.name.length + 1) : call.tool) : call.label;
+        nl(); out.push(fg(theme.warn)("    " + cut(`calling ${name}${call.thread ? " · " + call.thread : ""}`, W - 4))); }
+      if (r.state !== "up" && (r.why || r.fix)) { nl(); out.push(fg(theme.faint)("    "), fg(theme.dim)(cut([r.why, r.fix].filter(Boolean).join(" · "), W - 4))); }
+      if (open) {
+        if (r.command) { nl(); out.push(fg(theme.dim)("    " + cut(`runs ${r.command} (its arguments and env stay hidden)`, W - 4))); }
+        const shown = r.tools.slice(0, 14), nw = Math.min(28, Math.max(0, ...shown.map(x => x.name.length)) + 2);
+        for (const x of shown) { nl(); out.push(fg(theme.faint)("    · "), fg(theme.soft)(cut(x.name, nw - 1).padEnd(nw)), fg(theme.dim)(cut(x.about ?? "", Math.max(0, W - 6 - nw)))); }
+        if (r.tools.length > shown.length) { nl(); out.push(fg(theme.faint)(`      … ${r.tools.length - shown.length} more`)); }
+        if (!r.tools.length) { nl(); out.push(fg(theme.faint)("    no tools yet: they show once it's up")); }
+      }
+      if (i < d.rows.length - 1) nl();
+    });
+    for (const e of d.elsewhere ?? []) { nl(); nl(); out.push(fg(theme.dim)(cut(`${e.agent}'s own config lists ${e.names.join(", ")}. Kin doesn't use those.`, W))); }
+    nl(); nl(); out.push(...["↑↓ pick", "enter tools", "esc close"].flatMap((x, i) => { const [k, ...r] = x.split(" "); return [fg(theme.faint)(i ? "   " : ""), fg(theme.soft)(k), fg(theme.faint)(" " + r.join(" "))]; }));
+    v.text.content = st(out);
+  }
+
   // ---------- input ----------
   private submit(text: string) {
     if (!text.trim() || this.pending) return;
@@ -842,6 +920,7 @@ export class App {
       const ch = k.sequence ?? ""; if (!k.ctrl && !k.meta && ch && !/[\x00-\x1f\x7f]/.test(ch)) { p.buf += ch; this.paintSecret(); } return; }
     if (this.dash) return this.dashKey(k, eat);
     if (this.aview) return this.agentKey(k, eat);
+    if (this.mview) return this.mcpKey(k, eat);
     if (this.pending) {
       const p = this.pending; eat();
       if (k.name === "left") { p.pick = (p.pick + 2) % 3; this.paintButtons(); return; }
@@ -894,6 +973,7 @@ export class App {
   private hints(): string {
     if (this.dash) return "esc close";
     if (this.aview) return "esc back · ↑↓ scroll";
+    if (this.mview) return "↑↓ pick · enter tools · esc close";
     if (this.homeBox) return "";
     if (this.secretP) return "enter save · esc cancel";
     if (this.pending) return "←/→ choose · enter confirm · o a d";
