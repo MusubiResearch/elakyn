@@ -4,7 +4,7 @@ This is a direction, not a promise. What shipped through 0.12.1 is in the change
 
 ## Now
 
-Install the way people already do: a Homebrew tap, the AUR (`paru -S elakyn-bin`), and npm/bun, next to `curl | bash`.
+One way in, kept simple and checked: `curl | bash` with a signed checksum. No package managers for now.
 
 ## Next
 
