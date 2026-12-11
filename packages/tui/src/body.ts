@@ -2,7 +2,7 @@
 // is no per-organ command: the model asks for a tool by name, the registry routes it by capability (edit and search go
 // to the Hermes organ for now), and the one Gate asks on the approval card like everything else.
 import { relative } from "node:path";
-import { LspOrgan, lspFor, OpenCodeOrgan, McpOrgan, loadMcpServers, mcpProfile, fenceFirst, clean, redactSecrets, HelpersOrgan, hermesRunner, helperInstalled, routeChatJob, detect as detectSandbox, type Pool, type ModelProfile, type Route } from "../../kin/src/index.ts";
+import { LspOrgan, lspFor, OpenCodeOrgan, McpOrgan, loadMcpServers, mcpProfile, fenceFirst, clean, redactSecrets, HelpersOrgan, hermesRunner, helperInstalled, routeChatJob, detect as detectSandbox, type Pool, type ModelProfile, type Route, type KeyRelay, type KeySource } from "../../kin/src/index.ts";
 import { OrganRegistry, HermesOrgan, nameOf, type OrganStep, findHermesPython, turnNotes, webFromHome, plainWhy, abilities, loadWebChoice, webKeyId, builtOn, abilitySkills, stepVia, type AbilityRow, type CoreBridge, type Gate, type ModelLoop, type Msg, type CallResult, type Keyring, type SandboxMode } from "../../kin/src/index.ts";
 import { basename } from "node:path";
 import { mcpServers } from "./cli/scan.ts";
@@ -120,7 +120,9 @@ export class Body {
   private o: { core: CoreBridge; gate: Gate; cwd: string; home: string; keyring?: Keyring; sandbox: () => SandboxMode; unsafe: boolean; env?: NodeJS.ProcessEnv; quietTrust?: boolean;
     /** Your own home, where the agents keep their configs (for /mcp's names-only look at their MCP servers). */ userHome?: string;
     /** Helpers for hand_off: the shared pool, Kin's own model as a profile, and how a model ref is routed. */
-    helpers?: { pool?: Pool; own: () => ModelProfile; route: (ref: string) => Route } };
+    helpers?: { pool?: Pool; own: () => ModelProfile; route: (ref: string) => Route;
+      /** Kin's key relay and where each agent's key comes from: a helper on a keyed model gets a lease, never the key. */
+      keys?: { relay: KeyRelay; source: (agent: string, provider: string) => KeySource } } };
   get cwd() { return this.o.cwd; }
   constructor(o: Body["o"]) { this.o = o; }
   get ready() { return !!this.registry?.tools().length; }
@@ -149,7 +151,8 @@ export class Body {
       const h = this.o.helpers; let hands: HelpersOrgan | undefined;
       if (h && env.ELAKYN_HELPERS !== "off" && helperInstalled(env.ELAKYN_HERMES ?? "hermes", cwd, env)) {
         hands = new HelpersOrgan({ cwd, home: this.o.home, core, gate, pool: h.pool, own: h.own, have: () => ({ hermes: true }), baseOf: ref => h.route(ref).base,
-          backend: detectSandbox().backend, run: hermesRunner({ core, home: this.o.home, route: h.route, sandboxMode: this.o.sandbox, unsafe: this.o.unsafe }) });
+          relayAt: h.keys ? () => h.keys!.relay.start() : undefined,
+          backend: detectSandbox().backend, run: hermesRunner({ core, home: this.o.home, route: h.route, sandboxMode: this.o.sandbox, unsafe: this.o.unsafe, relay: h.keys?.relay, keySource: h.keys?.source }) });
         reg.add(hands, { other: 10 });
       }
       if (!reg.weaker().length) { this.why = noHermes; return; } // nothing to start (no organ added): no trust question either

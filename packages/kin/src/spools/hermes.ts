@@ -4,7 +4,8 @@
 //
 // Kin stays in charge:
 //   - Model: Kin writes the helper's config from her own Route (provider, base, model). A key, if the model has one,
-//     goes in the environment only, never into the config file. Every side job Hermes runs for itself (compression,
+//     never reaches Hermes: its base_url is a lease on Kin's key relay (auth/keyrelay.ts) and its key is a placeholder;
+//     the relay adds the real key (Hermes's active account, else Kin's login) on Kin's side of the fence. Every side job Hermes runs for itself (compression,
 //     titles, its own approvals and judge) uses that same model, so nothing is sent to a provider you didn't pick.
 //   - Edits: every write arrives as an ACP permission request and goes through her Gate (AcpSpool.permission).
 //   - Commands: Hermes runs commands it thinks are safe without asking anyone, which would slip past the Gate. So the
@@ -18,7 +19,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AcpSpool, type AcpOptions } from "./acp.ts";
 import { harnessState, installRoot, modeFrom, type SandboxMode } from "../sandbox.ts";
-import { resolveBin } from "../safety.ts";
+import { hasSecret, resolveBin } from "../safety.ts";
+import type { Lease } from "../auth/keyrelay.ts";
 import type { Route } from "../auth/accounts.ts";
 
 export const HERMES_MIN_CONTEXT = 64_000, HERMES_OLLAMA_CTX = 65_536;
@@ -45,13 +47,19 @@ export function hermesHelperConfig(r: Route, level: "guarded" | "trusted" | "wil
   ].join("\n");
 }
 
-export function hermesHelper(o: Omit<AcpOptions, "id" | "command" | "model"> & { route: Route; home: string; bin?: string; sandboxMode?: SandboxMode; unsafe?: boolean; level?: "guarded" | "trusted" | "wild"; checkpoint?: { socket: string; port?: number } }) {
+export function hermesHelper(o: Omit<AcpOptions, "id" | "command" | "model"> & { route: Route; home: string; bin?: string; sandboxMode?: SandboxMode; unsafe?: boolean; level?: "guarded" | "trusted" | "wild"; checkpoint?: { socket: string; port?: number };
+  /** A lease on Kin's key relay for a keyed model: Hermes is pointed at it with a placeholder key. Required when the route has a key. */ lease?: Lease }) {
   if (o.level === "wild" && (o.unsafe || o.sandboxMode === "off")) throw new Error("Wild mode never runs unfenced: it needs the OS sandbox on (or a remote box).");
+  if (o.route.key && !o.lease) throw new Error("A key reaches Hermes only through Kin's key relay. Give the helper a lease.");
   mkdirSync(o.home, { recursive: true, mode: 0o700 });
-  writeFileSync(join(o.home, "config.yaml"), hermesHelperConfig(o.route, o.level), { mode: 0o600 });
+  const seen: Route = o.lease ? { provider: o.route.provider, model: o.route.model, base: o.lease.base } : { ...o.route, key: undefined };
+  writeFileSync(join(o.home, "config.yaml"), hermesHelperConfig(seen, o.level), { mode: 0o600 });
   const command = o.bin ?? process.env.ELAKYN_HERMES ?? "hermes";
   let readable: string[] = []; try { readable = [installRoot(resolveBin(command, o.cwd))]; } catch {}
-  const env: Record<string, string> = { HERMES_HOME: o.home, PYTHONUNBUFFERED: "1", ...(o.route.key ? { OPENAI_API_KEY: o.route.key } : {}), ...o.env };
+  // the placeholder only (Hermes's custom provider wants some key); the real one stays with Kin. Nothing in o.env may
+  // carry a key either: it is checked here, so a caller can't slip one in.
+  for (const [k, v] of Object.entries(o.env ?? {})) if (hasSecret(v) || (o.route.key && v.includes(o.route.key))) throw new Error(`${k} looks like a key; keys reach Hermes only through Kin's key relay`);
+  const env: Record<string, string> = { HERMES_HOME: o.home, PYTHONUNBUFFERED: "1", ...(o.lease ? { OPENAI_API_KEY: o.lease.key } : {}), ...o.env };
   const sandbox = o.sandbox ?? { mode: o.sandboxMode ?? modeFrom(process.env.ELAKYN_SANDBOX), network: true, state: [o.home, ...harnessState("hermes")], readable, unsafe: o.unsafe, checkpoint: o.checkpoint };
   return new AcpSpool({ ...o, id: "hermes", command, args: ["acp"], env, sandbox });
 }

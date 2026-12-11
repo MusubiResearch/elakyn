@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DevCore } from "../src/core.ts";
 import { hermesHelper, hermesHelperConfig, HERMES_AUX } from "../src/spools/hermes.ts";
+import { KeyRelay, KEY_PLACEHOLDER } from "../src/auth/keyrelay.ts";
 
 const local = hermesHelperConfig({ provider: "ollama", model: "ollama/qwen3:14b", base: "http://localhost:11434/v1" });
 assert.match(local, /default: "qwen3:14b"/); assert.match(local, /base_url: "http:\/\/localhost:11434\/v1"/);
@@ -13,6 +14,16 @@ assert.equal((local.match(/provider: main/g) ?? []).length, HERMES_AUX.length, "
 const cloud = hermesHelperConfig({ provider: "openrouter", model: "openrouter/qwen/qwen3-coder", base: "https://openrouter.ai/api/v1", key: "sk-secret-123" });
 assert.match(cloud, /default: "qwen\/qwen3-coder"/); assert.ok(!cloud.includes("ollama_num_ctx")); assert.ok(!cloud.includes("sk-secret"), "the key never enters the file");
 const home = mkdtempSync(join(tmpdir(), "hh-"));
-const s = hermesHelper({ route: { provider: "openrouter", model: "openrouter/x", base: "https://openrouter.ai/api/v1", key: "sk-secret-123" }, home, cwd: tmpdir(), core: new DevCore("/ws"), bin: process.execPath });
-assert.equal(s.id, "hermes"); assert.equal(statSync(join(home, "config.yaml")).mode & 0o777, 0o600); assert.ok(!readFileSync(join(home, "config.yaml"), "utf8").includes("sk-secret"));
+const keyed = { provider: "openrouter", model: "openrouter/x", base: "https://openrouter.ai/api/v1", key: "sk-secret-123" };
+// a keyed model without a lease on Kin's key relay is refused: the key would have to go in Hermes's environment
+assert.throws(() => hermesHelper({ route: keyed, home, cwd: tmpdir(), core: new DevCore("/ws"), bin: process.execPath }), /key relay/);
+const relay = new KeyRelay(); await relay.start();
+const lease = relay.lease({ agent: "hermes", provider: "openrouter", base: keyed.base, key: () => ({ key: keyed.key, host: "openrouter.ai", account: "system" }) });
+const s = hermesHelper({ route: keyed, lease, home, cwd: tmpdir(), core: new DevCore("/ws"), bin: process.execPath });
+assert.equal(s.id, "hermes"); assert.equal(statSync(join(home, "config.yaml")).mode & 0o777, 0o600);
+const cfg = readFileSync(join(home, "config.yaml"), "utf8"); assert.ok(!cfg.includes("sk-secret"));
+assert.ok(cfg.includes(`base_url: "${lease.base}"`), "Hermes talks to the relay"); assert.match(lease.base, /^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/api\/v1$/);
+const envOf = (sp: any) => JSON.stringify(sp.o?.env ?? {}); assert.ok(!envOf(s).includes("sk-secret"), "no key in its environment"); assert.ok(envOf(s).includes(KEY_PLACEHOLDER));
+assert.throws(() => hermesHelper({ route: keyed, lease, home, cwd: tmpdir(), core: new DevCore("/ws"), bin: process.execPath, env: { SNEAKY: "sk-" + "or-" + "x".repeat(30) } }), /looks like a key/);
+lease.close(); await relay.stop();
 console.log("hermes-helper: ok");
