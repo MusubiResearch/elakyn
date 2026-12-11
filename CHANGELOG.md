@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.12.3 (2026-12-11)
+
 - **Rewind.** Before each turn Kin snapshots the project, and `/rewind <n>` puts the files and the talk back to before turn n. `/rewind undo` reverses that. It never runs git: each file's content is stored once under `~/.elakyn/rewind`, and unchanged files aren't read again. Dependencies, build output, secrets (`.env`, keys), symlinks and files over 2 MB are never snapshotted or touched.
 
 ## 0.12.2 (2026-12-11)
