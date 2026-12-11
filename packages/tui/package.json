@@ -2,4 +2,4 @@
   "description": "Kin's terminal interface, built on OpenTUI (MIT).",
   "bin": { "elakyn": "src/main.ts" },
   "scripts": { "start": "bun src/main.ts", "test": "bun test" },
-  "dependencies": { "@opentui/core": "^0.9.12" } }
+  "dependencies": { "@opentui/core": "^0.9.15" } }
