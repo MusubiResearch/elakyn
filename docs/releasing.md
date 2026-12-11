@@ -67,7 +67,7 @@ tarballs (`scripts/channels.ts`) and pushes each one whose secret is set. A miss
 
 | Channel | One-time setup | Secret |
 | --- | --- | --- |
-| Homebrew | Create `MusubiResearch/homebrew-tap` (empty, public). Make a fine-grained token with Contents read/write on that repo only. | `TAP_TOKEN` |
+| Homebrew | Done (2026-12-10): `MusubiResearch/homebrew-tap` exists with a write deploy key for that repo only. To rotate it, make a new ed25519 key, replace the tap's deploy key, and update the secret. | `TAP_DEPLOY_KEY` (the private key) |
 | AUR | Create an AUR account and add an SSH public key to it. The first push of `elakyn-bin` creates the package. | `AUR_SSH_KEY` (the private key) |
 | npm | Create the npm org `elakyn` and an automation (granular) token that can publish `elakyn` and `@elakyn/*`. | `NPM_TOKEN` |
 

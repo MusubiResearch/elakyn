@@ -151,7 +151,7 @@ jobs:
     permissions: { contents: read, id-token: write }
     env:
       V: ${{ needs.admit.outputs.version }}
-      TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
+      TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
       AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
@@ -166,11 +166,16 @@ jobs:
           cd dist && sha256sum elakyn-*.tar.gz > SHASUMS256.txt && cd -
           node --no-warnings scripts/channels.ts "$V" dist channels
       - name: Homebrew tap (MusubiResearch/homebrew-tap)
+        # a deploy key that can write to the tap repo and nothing else; GitHub's host key is pinned, not fetched
         run: |
-          if [ -z "$TAP_TOKEN" ]; then echo "::notice::no TAP_TOKEN secret, so the Homebrew tap wasn't updated"; exit 0; fi
-          git clone -q "https://x-access-token:${TAP_TOKEN}@github.com/MusubiResearch/homebrew-tap.git" tap
-          mkdir -p tap/Formula && cp channels/homebrew/Formula/elakyn.rb tap/Formula/elakyn.rb && cd tap
-          git -c user.name="elakyn-release" -c user.email="elakyn-release@users.noreply.github.com" commit -qam "elakyn $V" || { git add Formula && git -c user.name="elakyn-release" -c user.email="elakyn-release@users.noreply.github.com" commit -qm "elakyn $V"; }
+          if [ -z "$TAP_DEPLOY_KEY" ]; then echo "::notice::no TAP_DEPLOY_KEY secret, so the Homebrew tap wasn't updated"; exit 0; fi
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh && printf '%s\n' "$TAP_DEPLOY_KEY" > ~/.ssh/tap && chmod 600 ~/.ssh/tap
+          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >> ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/tap -o IdentitiesOnly=yes"
+          git clone -q git@github.com:MusubiResearch/homebrew-tap.git tap
+          mkdir -p tap/Formula && cp channels/homebrew/Formula/elakyn.rb tap/Formula/elakyn.rb && cd tap && git add Formula
+          git diff --cached --quiet && { echo "the tap already has $V"; exit 0; }
+          git -c user.name="elakyn-release" -c user.email="elakyn-release@users.noreply.github.com" commit -qm "elakyn $V"
           git push -q origin HEAD
       - name: AUR (elakyn-bin)
         run: |
