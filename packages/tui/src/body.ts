@@ -3,8 +3,12 @@
 // to the Hermes organ for now), and the one Gate asks on the approval card like everything else.
 import { relative } from "node:path";
 import { LspOrgan, lspFor, OpenCodeOrgan, McpOrgan, loadMcpServers, HelpersOrgan, hermesRunner, helperInstalled, routeChatJob, detect as detectSandbox, type Pool, type ModelProfile, type Route } from "../../kin/src/index.ts";
-import { OrganRegistry, HermesOrgan, findHermesPython, turnNotes, webFromHome, plainWhy, abilities, loadWebChoice, webKeyId, builtOn, abilitySkills, stepVia, type AbilityRow, type CoreBridge, type Gate, type ModelLoop, type Msg, type CallResult, type Keyring, type SandboxMode } from "../../kin/src/index.ts";
-import type { App, AbilityDot } from "./app.ts";
+import { OrganRegistry, HermesOrgan, nameOf, type OrganStep, findHermesPython, turnNotes, webFromHome, plainWhy, abilities, loadWebChoice, webKeyId, builtOn, abilitySkills, stepVia, type AbilityRow, type CoreBridge, type Gate, type ModelLoop, type Msg, type CallResult, type Keyring, type SandboxMode } from "../../kin/src/index.ts";
+import type { App, AbilityDot, AgentRow } from "./app.ts";
+
+/** Which thread each tool step belongs to. kinTurn files the step here as it asks for it; the registry hands the same
+ *  step back on its watch events (act passes it as the call's tag), so the agent list knows where an organ is working. */
+export const stepThread = new WeakMap<object, string>();
 
 /** The Gate's folder-trust card: what it shows and why, in Kin's words, from the fence as it stands. */
 export function trustQuestion(dir: string, why: string, mode: SandboxMode, backend: "bwrap" | "seatbelt" | "none", home = process.env.HOME): { what: string; why: string; mark: string } {
@@ -50,6 +54,20 @@ export function toolSummary(name: string, r: CallResult): { ok: boolean; summary
  *  hears in chat, with no organ named. */
 export class Body {
   registry?: OrganRegistry; why?: string; private hands?: HelpersOrgan;
+  /** Every step an organ starts and ends (the registry's watch events), for the sidebar's agents and the agent view. */
+  onStep?: (e: OrganStep) => void;
+  /** Agents looked for at start and not found here (not installed), with why. */
+  private absent: { id: string; why: string }[] = [];
+  /** The sidebar's agents: every organ Kin drives, from the registry as it stands, plus the ones she looked for and
+   *  didn't find. Empty until her tools have started (they start on first use). */
+  agents(): AgentRow[] {
+    if (!this.registry && !this.why) return [];
+    const fence = (p: { fenced: boolean; fence?: { backend: string; mode: string } }) => p.fenced ? `fenced (${p.fence?.backend ?? "?"}${p.fence?.mode && p.fence.mode !== "workspace" ? ", " + p.fence.mode : ""})` : "unfenced";
+    const off = !this.registry && plainWhy(this.why).status === "warn"; // tools off for this launch: everything is off, not broken
+    const live: AgentRow[] = (this.lastParts ?? []).map(p => ({ id: p.id, name: nameOf(p.id), state: off ? "off" : p.up ? "up" : "down", why: p.up ? undefined : p.why, fence: p.up ? fence(p) : undefined }));
+    return [...live, ...this.absent.filter(a => !live.some(l => l.id === a.id)).map(a => ({ id: a.id, name: nameOf(a.id), state: off ? "off" as const : "missing" as const, why: a.why }))];
+  }
+  private lastParts?: ReturnType<OrganRegistry["parts"]>;
   get plain(): string { const p = plainWhy(this.why); return `${p.line}. ${p.fix}`; }
   /** The sidebar's summary: one dot per ability, from the registry as it stands (empty until the organs have started). */
   summary(): AbilityDot[] {
@@ -73,11 +91,14 @@ export class Body {
       const { core, gate, cwd } = this.o; let python: string;
       const env = this.o.env ?? process.env; let noHermes: string | undefined;
       try { python = findHermesPython(cwd, env); } catch (e: any) { noHermes = String(e?.message ?? e); python = ""; }
-      const reg = new OrganRegistry({ core, gate, cwd });
+      const reg = new OrganRegistry({ core, gate, cwd }); this.absent = []; this.lastParts = undefined;
+      reg.watch(e => this.onStep?.(e)); // read-only: the agent list hears each step; nothing flows back
+      if (!python) this.absent.push({ id: "hermes", why: noHermes ?? "not installed" });
       if (python) { const web = webFromHome(this.o.home, this.o.keyring, core, env); this.webOn = !!web;
         reg.add(new HermesOrgan({ cwd, core, python, sandbox: { mode: this.o.sandbox(), unsafe: this.o.unsafe }, web, hermesSrc: env.ELAKYN_HERMES_SRC }),
           { edit: 10, search: 10, shell: 10, web: 10 }); }
       // OpenCode: its read-only code search (ripgrep, files), fenced with no network; ELAKYN_OPENCODE_ORGAN=off skips it
+      if (env.ELAKYN_OPENCODE_ORGAN !== "off" && !helperInstalled(env.ELAKYN_OPENCODE ?? "opencode", cwd, env)) this.absent.push({ id: "opencode", why: "OpenCode isn't installed (elakyn spool add opencode)" });
       if (env.ELAKYN_OPENCODE_ORGAN !== "off" && helperInstalled(env.ELAKYN_OPENCODE ?? "opencode", cwd, env))
         reg.add(new OpenCodeOrgan({ cwd, core, sandbox: { mode: this.o.sandbox(), unsafe: this.o.unsafe } }), { search: 5 });
       // symbols: the language server this project needs (its own TypeScript 7, or one on your PATH), fenced with no network
@@ -94,11 +115,14 @@ export class Body {
       }
       if (!reg.weaker().length) { this.why = noHermes; return; } // nothing to start (no organ added): no trust question either
       await reg.start({ quiet: this.o.quietTrust }); // the Gate's folder-trust question comes first; a no starts nothing
+      this.lastParts = reg.parts();
       if (reg.tools().length) { this.registry = reg; this.hands = hands; } else { this.hands = undefined; this.why = noHermes ?? reg.weaker()[0]?.why ?? "my tools didn't start"; await reg.stop(); }
     })().finally(() => { this.starting = undefined; }));
   }
   /** Drop the organs (a sandbox or web change); they start again on next use. */
-  async reset() { const r = this.registry; this.registry = undefined; this.hands = undefined; this.why = undefined; this.webOn = false; await r?.stop(); }
+  async reset() { const r = this.registry; this.registry = undefined; this.hands = undefined; this.why = undefined; this.webOn = false; this.lastParts = undefined; this.absent = []; await r?.stop(); }
+  /** Re-read which organs are up (after /status re-asked their health, or a step that broke one). */
+  refreshParts() { if (this.registry) this.lastParts = this.registry.parts(); }
   /** A long or split message goes through route() and the Shuttle when a helper fits. The Gate asks first. A short line stays here. */
   routeJob(text: string, signal?: AbortSignal) { return this.hands ? routeChatJob({ organ: this.hands, gate: this.o.gate, text, signal }) : Promise.resolve(undefined); }
 }
@@ -124,7 +148,7 @@ export async function kinTurn(o: { app: App; thread: string; loop: ModelLoop; re
     }
     const r = await o.loop.act(history, o.registry, {
       onToken: (t, s) => { if (s !== step || !bubble) { close(); step = s; bubble = app.say("kin", "", thread); } app.busy("writing", thread); bubble!.append(t); all += t; },
-      onTool: s => { close(); const { label, detail } = toolLabel(s.name, s.args, o.cwd); const row = app.tool(label, detail, thread); app.busy(`${label} ${detail}`.trim().slice(0, 40), thread);
+      onTool: s => { close(); stepThread.set(s, thread); const { label, detail } = toolLabel(s.name, s.args, o.cwd); const row = app.tool(label, detail, thread); app.busy(`${label} ${detail}`.trim().slice(0, 40), thread);
         return res => { const v = toolSummary(s.name, res); row.via(stepVia(res.entry)); if (v.output) row.output(v.output); row.done(v.ok, v.summary); app.busy("thinking", thread); }; },
     }, o.signal);
     o.keep?.(turnNotes(r.messages));
@@ -159,5 +183,5 @@ export async function showStatus(o: { app: App; thread: string; body: Body; loop
       skills: o.details ? abilitySkills(body.registry, why, r => plainWhy(r)) : undefined,
       footer: o.details ? ["I'm one assistant: these open-source parts run as my own tools, through my Gate and inside the fence."] : ["/status details lists the tools behind each ability."] }, thread);
     return rows;
-  } finally { app.busy(undefined, thread); app.setAbilities(body.summary()); }
+  } finally { app.busy(undefined, thread); app.setAbilities(body.summary()); body.refreshParts(); app.setAgents(body.agents()); }
 }
