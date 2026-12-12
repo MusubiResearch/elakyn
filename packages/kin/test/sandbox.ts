@@ -19,9 +19,15 @@ assert.match(wrap("/bin/sh", [], { mode: "workspace", workspace: "/" }, "none").
   assert.ok(!prof.includes('/tmp/a")'), "paths never appear in the profile text"); assert.ok(prof.includes("(deny file-write*)") && /deny file-read\* file-write\*/.test(prof));
   assert.ok(w.args.some(a => a.startsWith("P") && a.includes('/tmp/a")'))); }
 { const w = wrap("/bin/sh", [], { mode: "workspace", workspace: "/tmp", network: false }, "seatbelt"); assert.ok(w.args[w.args.indexOf("-p") + 1].includes("(deny network*)")); }
+// the checkpoint bridge's port, and only that port, on Seatbelt's shared loopback
+{ const prof = (l?: number) => { const w = wrap("/bin/sh", [], { mode: "workspace", workspace: "/tmp", network: false, loopback: l }, "seatbelt"); return w.args[w.args.indexOf("-p") + 1]; };
+  assert.match(prof(18118), /\(allow network-outbound \(remote ip "localhost:18118"\)\)/); assert.doesNotMatch(prof(), /localhost/); assert.doesNotMatch(prof(70000), /localhost/); }
 
 const d = detect(true); console.log("sandbox backend:", d.backend, "-", d.detail);
-if (d.backend === "none") { console.log("sandbox: no OS sandbox here; escape tests skipped"); process.exit(0); }
+if (d.backend === "none") { // CI's Linux and macOS jobs set ELAKYN_REQUIRE_SANDBOX so a missing fence fails instead of skipping
+  if (process.env.ELAKYN_REQUIRE_SANDBOX) throw new Error(`sandbox: ELAKYN_REQUIRE_SANDBOX is set but there is no OS sandbox: ${d.detail}`);
+  console.log("sandbox: no OS sandbox here; escape tests skipped"); process.exit(0); }
+if (process.env.ELAKYN_REQUIRE_SANDBOX && process.env.ELAKYN_REQUIRE_SANDBOX !== "1") assert.equal(d.backend, process.env.ELAKYN_REQUIRE_SANDBOX, "the expected sandbox backend");
 
 // A fake home outside /tmp (bwrap gives the fence its own /tmp), with keys, Kin's files, a project with git hooks.
 const home = mkdtempSync(join(homedir(), ".elakyn-sbtest-"));
@@ -58,13 +64,19 @@ try {
   assert.ok(run("workspace", `cat '${join(home, ".hermes/config.yaml")}'`).out.includes("model: x"), "only the secret files are hidden");
   assert.ok(!can("workspace", `echo '{}' > ${kin}/grants.json`) && !existsSync(join(kin, "grants.json")), "can't grant itself permissions");
   // a helper's scratch copy and its HERMES_HOME live in Kin's home: they stay usable, and the rest of Kin's home stays hidden
-  if (d.backend === "bwrap") { const copy = join(kin, "shuttle", "job1"), hh = join(kin, "helper-x"); for (const p of [copy, hh]) mkdirSync(p, { recursive: true });
+  { const copy = join(kin, "shuttle", "job1"), hh = join(kin, "helper-x"); for (const p of [copy, hh]) mkdirSync(p, { recursive: true });
     const w = wrap("/bin/sh", ["-c", `pwd && echo ok > made.txt && echo h > ${hh}/state && cat ${kin}/credentials.json`], { mode: "workspace", workspace: copy, home, kinHome: kin, state: [hh], network: false });
     const r = spawnSync(w.bin, w.args, { cwd: copy, encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: home, ...w.env }, timeout: 20000 }), out = r.stdout + r.stderr;
     assert.ok(out.includes(copy), "starts in a scratch copy inside Kin's home: " + out); assert.equal(readFileSync(join(copy, "made.txt"), "utf8"), "ok\n"); assert.equal(readFileSync(join(hh, "state"), "utf8"), "h\n");
     assert.ok(!out.includes("sk-secret"), "Kin's own files stay hidden");
     const w2 = wrap("/bin/sh", ["-c", "cat credentials.json"], { mode: "workspace", workspace: kin, home, kinHome: kin, network: false });
-    assert.ok(!(spawnSync(w2.bin, w2.args, { encoding: "utf8", env: { PATH: "/usr/bin:/bin", ...w2.env } }).stdout ?? "").includes("sk-secret"), "Kin's home as the project is not bound back"); }
+    assert.ok(!(spawnSync(w2.bin, w2.args, { encoding: "utf8", env: { PATH: "/usr/bin:/bin", ...w2.env } }).stdout ?? "").includes("sk-secret"), "Kin's home as the project is not bound back");
+    // read-only mode over a scratch copy: readable, not writable; and a sibling scratch folder that wasn't granted stays hidden
+    writeFileSync(join(copy, "seen.txt"), "seen"); const other = join(kin, "shuttle", "job2"); mkdirSync(other, { recursive: true }); writeFileSync(join(other, "x.txt"), "other-job");
+    const w3 = wrap("/bin/sh", ["-c", `cat seen.txt; echo n > nope.txt; cat ${other}/x.txt`], { mode: "read-only", workspace: copy, home, kinHome: kin, network: false });
+    const o3 = spawnSync(w3.bin, w3.args, { cwd: copy, encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: home, ...w3.env }, timeout: 20000 }); const t3 = o3.stdout + o3.stderr;
+    assert.ok(t3.includes("seen"), "read-only reads its scratch copy: " + t3); assert.ok(!existsSync(join(copy, "nope.txt")), "read-only can't write its scratch copy");
+    assert.ok(!t3.includes("other-job"), "another helper's scratch copy stays hidden"); }
   // git hooks and config: the GitSpawn / hook route to running code later
   assert.ok(!can("workspace", "printf '#!/bin/sh\\nid' > .git/hooks/pre-commit"), "no new git hook"); assert.ok(!existsSync(join(ws, ".git/hooks/pre-commit")));
   assert.ok(!can("workspace", "echo '[core] fsmonitor = id' >> .git/config"), "no git config change"); assert.equal(readFileSync(join(ws, ".git/config"), "utf8"), "[core]\n");

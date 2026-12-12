@@ -53,7 +53,7 @@ export class AcpSpool implements Spool {
     const cp = sb.checkpoint, bridge = fileURLToPath(new URL("../bridge.ts", import.meta.url));
     const pipe = cp ? pipeCommand("bridge", bridge, [cp.socket, String(cp.port ?? 18_118), "--", bin, ...(this.o.args ?? ["acp"])]) : undefined;
     const [runBin, runArgs] = pipe ? [pipe.bin, pipe.args] : [bin, this.o.args ?? ["acp"]];
-    const f = this.fence = wrap(runBin, runArgs, { mode: sb.mode ?? "workspace", workspace: this.o.cwd, network: cp ? false : sb.network,
+    const f = this.fence = wrap(runBin, runArgs, { mode: sb.mode ?? "workspace", workspace: this.o.cwd, network: cp ? false : sb.network, loopback: cp ? (cp.port ?? 18_118) : undefined,
       state: [...(sb.state ?? []), ...(cp ? [dirname(cp.socket)] : [])], readable: [...(sb.readable ?? []), ...(pipe ? [...pipe.readable, dirname(bin)] : [])] });
     this.o.core.journal("spool.sandbox", { spool: this.id, backend: f.backend, mode: f.mode, network: sb.checkpoint ? "checkpoint" : sb.network !== false, note: f.note });
     this.emit({ t: "sandbox", backend: f.backend, mode: f.mode, note: f.note });

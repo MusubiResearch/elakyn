@@ -34,6 +34,9 @@ export interface SandboxPolicy {
   readable?: string[];
   home?: string;                // for tests
   kinHome?: string;             // ~/.elakyn
+  /** With network off: one loopback port the fence may listen on and connect to (the checkpoint bridge's). bwrap gives the
+   *  fence its own loopback, so this matters on macOS, where Seatbelt shares the host's and denies it all otherwise. */
+  loopback?: number;
 }
 
 // Folders a coding agent never needs and an attacker always wants. Hidden in every mode (empty folder / empty file).
@@ -88,6 +91,16 @@ export function installRoot(bin: string): string {
   return dirname(real(bin));
 }
 
+/** Kin's own scratch places inside her home (a helper's copy of the project in ~/.elakyn/shuttle, its HERMES_HOME in
+ *  ~/.elakyn/helper-*), which the secret-folder hide covers. Both backends give these back, and only these: never Kin's
+ *  home itself or anything in another secret folder. Strict mode gives back nothing. */
+function scratchBack(mode: SandboxMode, ws: string, secrets: string[], state: string[]): { kinHome: string; rw: string[]; ro: string[] } {
+  const kinHome = secrets[0] && existsSync(secrets[0]) ? real(secrets[0]) : "";
+  const scratch = (d: string) => !!kinHome && existsSync(d) && d !== kinHome && d.startsWith(kinHome + sep) && !secrets.slice(1).some(x => d === x || d.startsWith(x + sep));
+  if (mode === "strict") return { kinHome, rw: [], ro: [] };
+  return { kinHome, rw: [...(mode === "workspace" && scratch(ws) ? [ws] : []), ...state.filter(scratch)], ro: mode === "read-only" && scratch(ws) ? [ws] : [] };
+}
+
 export interface Wrapped { bin: string; args: string[]; backend: Backend; mode: SandboxMode; note?: string; env?: Record<string, string> }
 
 /** Wrap a command in the sandbox. Throws for strict mode when no sandbox exists (it never silently runs unfenced). */
@@ -101,7 +114,8 @@ export function wrap(bin: string, args: string[], p: SandboxPolicy, backend = de
   const secrets = secretPaths(home, p.kinHome ?? process.env.ELAKYN_HOME ?? join(home, ".elakyn"));
   const state = (p.state ?? []).map(real), readable = (p.readable ?? []).map(real);
   const protectedIn = PROTECTED_IN_PROJECT.map(x => join(ws, x));
-  return backend === "seatbelt" ? seatbelt(bin, args, p.mode, ws, net, secrets, state, readable, protectedIn, home)
+  const port = Number.isInteger(p.loopback) && p.loopback! > 0 && p.loopback! < 65536 ? p.loopback : undefined;
+  return backend === "seatbelt" ? seatbelt(bin, args, p.mode, ws, net, secrets, state, readable, protectedIn, home, port)
     : bwrap(bin, args, p.mode, ws, net, secrets, state, readable, protectedIn);
 }
 
@@ -117,13 +131,9 @@ function bwrap(bin: string, args: string[], mode: SandboxMode, ws: string, net: 
   a.push("--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp");
   if (mode === "workspace") a.push("--bind", ws, ws);
   for (const d of state) if (existsSync(d)) a.push("--bind", d, d);
-  // Kin's own scratch places live in her home (a helper's copy of the project in ~/.elakyn/shuttle, its HERMES_HOME in
-  // ~/.elakyn/helper-*), which the hide below covers. Bind those back, and only those: never Kin's home itself or
-  // anything in another secret folder.
-  const kinHome = secrets[0] && existsSync(secrets[0]) ? real(secrets[0]) : "";
-  const scratch = (d: string) => !!kinHome && existsSync(d) && d !== kinHome && d.startsWith(kinHome + sep) && !secrets.slice(1).some(x => d === x || d.startsWith(x + sep));
-  const back: [string, string][] = mode === "strict" ? [] : [...(scratch(ws) ? [[mode === "workspace" ? "--bind" : "--ro-bind", ws] as [string, string]] : []),
-    ...state.filter(scratch).map(d => ["--bind", d] as [string, string])];
+  // Kin's scratch places in her home are hidden with it below; bind those back (see scratchBack)
+  const sb = scratchBack(mode, ws, secrets, state), kinHome = sb.kinHome;
+  const back: [string, string][] = [...sb.ro.map(d => ["--ro-bind", d] as [string, string]), ...sb.rw.map(d => ["--bind", d] as [string, string])];
   if (mode !== "strict") for (const s of secrets) { if (!existsSync(s)) continue;
     if (!statSync(s).isDirectory()) { a.push("--ro-bind", "/dev/null", s); continue; }
     // the mount points for the scratch binds are made in the empty tmpfs before it turns read-only (bwrap can't mkdir after)
@@ -135,7 +145,7 @@ function bwrap(bin: string, args: string[], mode: SandboxMode, ws: string, net: 
 }
 
 // ---- macOS: Seatbelt. Rules later in the profile win. Every path arrives as a parameter.
-function seatbelt(bin: string, args: string[], mode: SandboxMode, ws: string, net: boolean, secrets: string[], state: string[], readable: string[], protectedIn: string[], home: string): Wrapped {
+function seatbelt(bin: string, args: string[], mode: SandboxMode, ws: string, net: boolean, secrets: string[], state: string[], readable: string[], protectedIn: string[], home: string, loopback?: number): Wrapped {
   const params: string[] = []; let n = 0;
   const P = (path: string) => { const k = `P${n++}`; params.push("-D", `${k}=${path}`); return `(param "${k}")`; };
   const sub = (path: string) => `(subpath ${P(path)})`, lit = (path: string) => `(literal ${P(path)})`;
@@ -152,8 +162,17 @@ function seatbelt(bin: string, args: string[], mode: SandboxMode, ws: string, ne
   // secrets: unreadable and unwritable in every mode
   const sec = secrets.map(s => (existsSync(s) && statSync(s).isDirectory() ? sub(s) : lit(s))).join(" ");
   r.push(`(deny file-read* file-write* ${sec})`);
+  // Kin's scratch places inside her home come back (see scratchBack), plus the metadata of the folders above them (not
+  // their listings), so a helper can stat its way to its own working folder
+  const sb = scratchBack(mode, ws, secrets, state);
+  if (sb.rw.length) r.push(`(allow file-read* file-write* ${sb.rw.map(sub).join(" ")})`);
+  if (sb.ro.length) r.push(`(allow file-read* ${sb.ro.map(sub).join(" ")})`);
+  const up = new Set<string>(); for (const d of [...sb.rw, ...sb.ro]) for (let x = dirname(d); x.startsWith(sb.kinHome); x = dirname(x)) { up.add(x); if (x === sb.kinHome) break; }
+  if (up.size) r.push(`(allow file-read-metadata ${[...up].map(lit).join(" ")})`);
   r.push(`(deny file-write* ${protectedIn.map(sub).join(" ")})`);
-  if (!net) r.push("(deny network*)", "(allow network* (remote unix-socket))");
+  if (!net) { r.push("(deny network*)", "(allow network* (remote unix-socket))");
+    // the checkpoint bridge: one loopback port to listen on and reach, nothing else (the host's loopback is shared here)
+    if (loopback) r.push(`(allow network-bind network-inbound (local ip "localhost:${loopback}"))`, `(allow network-outbound (remote ip "localhost:${loopback}"))`); }
   return { bin: "/usr/bin/sandbox-exec", args: [...params, "-p", r.join("\n"), bin, ...args], backend: "seatbelt", mode };
 }
 
