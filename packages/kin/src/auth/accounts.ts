@@ -36,7 +36,7 @@ export function checkSecret(s: string) {
 }
 
 export class Accounts {
-  catalog: Catalog; private allow: (url: string) => Promise<boolean>; private home: string; private ring: Keyring; private file: string; private s: State;
+  catalog: Catalog; private allow: (url: string) => Promise<boolean>; readonly home: string; private ring: Keyring; private file: string; private s: State;
   private journal: (kind: string, body: unknown) => void; private env: NodeJS.ProcessEnv; private found = new Map<string, string[]>();
   /** allow: asked before a key is sent to a provider while listing models (pass a quiet Gate check so it never prompts). */
   constructor(o: { home: string; keyring: Keyring; catalog?: Catalog; journal?: (kind: string, body: unknown) => void; env?: NodeJS.ProcessEnv; allow?: (url: string) => Promise<boolean>;

@@ -9,7 +9,7 @@ import { clean, minimalEnv, redactSecrets, resolveBin } from "../safety.ts";
 import type { Gate } from "../gate.ts";
 import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
-import { pipeCommand } from "../organs/pipes.ts";
+import { freeLoopbackPort, pipeCommand } from "../organs/pipes.ts";
 import { detect, wrap, type SandboxMode, type Wrapped } from "../sandbox.ts";
 import { FenceError, fenceFirst } from "../fence.ts";
 import type { Brief, Spool, SpoolResult } from "../spool.ts";
@@ -33,6 +33,7 @@ type Pending = { resolve(v: any): void; reject(e: Error): void };
 
 export class AcpSpool implements Spool {
   id: string; version = "?"; sessionId?: string; models: string[] = []; fence?: Wrapped;
+  /** The loopback port this helper's checkpoint bridge listens on (its own, picked when it starts). */ bridgePort?: number; private portLease?: { release(): void };
   private o: AcpOptions; private p?: ChildProcessWithoutNullStreams; private buf = ""; private seq = 0;
   private waiting = new Map<number, Pending>(); private queue: SpoolEvent[] = []; private wake?: () => void;
   private brief_?: Brief; private out = ""; private touched = new Map<string, string>(); private stop?: string; private err = "";
@@ -50,10 +51,13 @@ export class AcpSpool implements Spool {
     const d = detect(), verdict = fenceFirst({ spool: this.id, mode: sb.mode ?? "workspace", unsafe: sb.unsafe, backend: d.backend, detail: d.detail });
     if (!verdict.ok) { this.o.core.journal("spool.refused", { spool: this.id, mode: sb.mode ?? "workspace", why: verdict.why }); throw new FenceError(verdict); }
     // with a checkpoint: no network in the sandbox; bridge.ts inside it carries the helper's proxy to Kin's socket
+    // its own loopback port, picked by the OS, so two helpers at once never clash (Seatbelt shares the host's loopback)
     const cp = sb.checkpoint, bridge = fileURLToPath(new URL("../bridge.ts", import.meta.url));
-    const pipe = cp ? pipeCommand("bridge", bridge, [cp.socket, String(cp.port ?? 18_118), "--", bin, ...(this.o.args ?? ["acp"])]) : undefined;
+    const lease = cp && !cp.port ? await freeLoopbackPort() : undefined, port = cp ? (cp.port ?? lease!.port) : undefined;
+    this.portLease?.release(); this.portLease = lease; this.bridgePort = port;
+    const pipe = cp ? pipeCommand("bridge", bridge, [cp.socket, String(port), "--", bin, ...(this.o.args ?? ["acp"])]) : undefined;
     const [runBin, runArgs] = pipe ? [pipe.bin, pipe.args] : [bin, this.o.args ?? ["acp"]];
-    const f = this.fence = wrap(runBin, runArgs, { mode: sb.mode ?? "workspace", workspace: this.o.cwd, network: cp ? false : sb.network, loopback: cp ? (cp.port ?? 18_118) : undefined,
+    const f = this.fence = wrap(runBin, runArgs, { mode: sb.mode ?? "workspace", workspace: this.o.cwd, network: cp ? false : sb.network, loopback: port,
       state: [...(sb.state ?? []), ...(cp ? [dirname(cp.socket)] : [])], readable: [...(sb.readable ?? []), ...(pipe ? [...pipe.readable, dirname(bin)] : [])] });
     this.o.core.journal("spool.sandbox", { spool: this.id, backend: f.backend, mode: f.mode, network: sb.checkpoint ? "checkpoint" : sb.network !== false, note: f.note });
     this.emit({ t: "sandbox", backend: f.backend, mode: f.mode, note: f.note });
@@ -61,7 +65,7 @@ export class AcpSpool implements Spool {
     this.p.stdout.setEncoding("utf8"); this.p.stdout.on("data", (d: string) => this.read(d));
     this.p.stderr.setEncoding("utf8"); this.p.stderr.on("data", (d: string) => { this.err = (this.err + d).slice(-4000); });
     this.p.on("exit", code => { const e = new Error(`${this.id} exited (${code})${this.err ? ": " + this.err.trim().split("\n").at(-1) : ""}`);
-      for (const w of this.waiting.values()) w.reject(e); this.waiting.clear(); this.p = undefined; this.sessionId = undefined; this.push(); });
+      for (const w of this.waiting.values()) w.reject(e); this.waiting.clear(); this.p = undefined; this.sessionId = undefined; this.portLease?.release(); this.portLease = undefined; this.push(); });
     this.p.stdin.on("error", () => {}); // a harness that dies mid-write must not crash Kin
     this.p.on("error", e => { for (const w of this.waiting.values()) w.reject(e); this.waiting.clear(); });
     const init = await this.call("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },

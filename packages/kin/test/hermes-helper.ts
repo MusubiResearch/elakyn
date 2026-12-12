@@ -7,7 +7,7 @@ import { DevCore } from "../src/core.ts";
 import { hermesHelper, hermesHelperConfig, HERMES_AUX } from "../src/spools/hermes.ts";
 import { KeyRelay, KEY_PLACEHOLDER } from "../src/auth/keyrelay.ts";
 
-const local = hermesHelperConfig({ provider: "ollama", model: "ollama/qwen3:14b", base: "http://localhost:11434/v1" });
+const local = hermesHelperConfig({ provider: "ollama", model: "ollama/qwen3:14b", base: "http://localhost:11434/v1" }, "guarded", undefined, 65_536);
 assert.match(local, /default: "qwen3:14b"/); assert.match(local, /base_url: "http:\/\/localhost:11434\/v1"/);
 assert.match(local, /ollama_num_ctx: 65536/); assert.match(local, /deny:\n    - "\*"/, "no shell: every command is denied");
 assert.equal((local.match(/provider: main/g) ?? []).length, HERMES_AUX.length, "every side job uses Kin's model");
@@ -25,10 +25,10 @@ const cfg = readFileSync(join(home, "config.yaml"), "utf8"); assert.ok(!cfg.incl
 assert.ok(cfg.includes(`base_url: "${lease.base}"`), "Hermes talks to the relay"); assert.match(lease.base, /^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/api\/v1$/);
 const envOf = (sp: any) => JSON.stringify(sp.o?.env ?? {}); assert.ok(!envOf(s).includes("sk-secret"), "no key in its environment"); assert.ok(envOf(s).includes(KEY_PLACEHOLDER));
 assert.throws(() => hermesHelper({ route: keyed, lease, home, cwd: tmpdir(), core: new DevCore("/ws"), bin: process.execPath, env: { SNEAKY: "sk-" + "or-" + "x".repeat(30) } }), /looks like a key/);
-// a keyed Ollama behind the relay still gets its 64K window: Kin decides that from the real address, not the relay's
+// a keyed Ollama behind the relay is still told its real window: Kin decides it's Ollama from the real address, not the relay's
 { const ol = { provider: "env", model: "qwen2.5:3b", base: "http://127.0.0.1:11434/v1", key: "k-" + "local" };
   const l2 = relay.lease({ agent: "hermes", provider: "env", base: ol.base, key: () => ({ key: ol.key, host: "127.0.0.1:11434", account: "system" }) });
-  const h2 = mkdtempSync(join(tmpdir(), "hh-")); hermesHelper({ route: ol, lease: l2, home: h2, cwd: tmpdir(), core: new DevCore("/ws"), bin: process.execPath });
+  const h2 = mkdtempSync(join(tmpdir(), "hh-")); hermesHelper({ route: ol, lease: l2, context: 65_536, home: h2, cwd: tmpdir(), core: new DevCore("/ws"), bin: process.execPath });
   const c2 = readFileSync(join(h2, "config.yaml"), "utf8"); assert.ok(c2.includes(`base_url: "${l2.base}"`)); assert.match(c2, /ollama_num_ctx: 65536/); l2.close(); }
 // a bare model (ELAKYN_BASE_URL) routes for helpers the way it does for Kin's own brain
 { const { ModelLoop } = await import("../src/loop.ts"); const { Gate } = await import("../src/gate.ts");
