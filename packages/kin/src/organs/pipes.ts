@@ -33,6 +33,21 @@ export function runBridge(argv: string[]) {
   });
 }
 
+/** A loopback port no one is using, for one helper's bridge. The OS picks it (bind to port 0), and Kin hands the real
+ *  number to the bridge and to that helper's fence. On macOS Seatbelt shares the host's loopback, so two helpers on one
+ *  fixed port (18118, 18119 before) would clash; each now gets its own, and its Seatbelt rule names only that one. A port
+ *  handed out is held back from the next callers in this process until release(), so two helpers starting together
+ *  can't be given the same one before either binds it. */
+const held = new Set<number>();
+export async function freeLoopbackPort(): Promise<{ port: number; release(): void }> {
+  for (let tries = 0; tries < 20; tries++) {
+    const port = await new Promise<number>((res, rej) => { const s = createServer(); s.once("error", rej);
+      s.listen(0, "127.0.0.1", () => { const a = s.address(); const n = typeof a === "object" && a ? a.port : 0; s.close(() => res(n)); }); });
+    if (port > 0 && !held.has(port)) { held.add(port); let done = false; return { port, release: () => { if (!done) { done = true; held.delete(port); } } }; }
+  }
+  throw new Error("no free loopback port for the helper's bridge");
+}
+
 /** How to start relay.ts or bridge.ts inside a fence. From source: node (or bun) runs the script. From a release binary,
  *  where the script isn't on disk: the binary runs itself with __relay or __bridge. readable: folders the fence must let
  *  it read. runtime: the program to use for a script (default: the one running Kin). */
