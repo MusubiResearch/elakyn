@@ -18,6 +18,9 @@ export type Helper = "kin" | "opencode" | "hermes";
 export interface ModelProfile {
   ref: string; local: boolean; free: boolean; tier: Tier; context?: number;
   tools: "real" | "faked" | "unknown"; toolMs?: number; checked?: string;
+  /** The address the tool check (and the context reading) was made against. A check counts only for this model at this
+   *  address: a different base means a different server, maybe a different model behind the same name. */
+  base?: string;
 }
 export const HELPER_NEEDS: Record<Exclude<Helper, "kin">, { context: number; tier: Tier }> = {
   hermes: { context: 64_000, tier: "medium" },   // Hermes refuses models under 64K context
@@ -107,6 +110,37 @@ export function loadProfiles(path: string): Record<string, ModelProfile> { try {
 export function saveProfile(path: string, p: ModelProfile) {
   const all = loadProfiles(path); all[p.ref] = p; mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   writeFileSync(path, JSON.stringify(all, null, 2) + "\n", { mode: 0o600 }); return all;
+}
+
+/** Setup's tool check, kept where hand_off and the helper choice read it (~/.elakyn/models.json), stamped with the
+ *  address it was made against. The model's earned record (wild.ts) is kept. */
+export function recordToolCheck(path: string, ref: string, base: string, check: ToolCheck, o: { info?: ModelInfo; local?: boolean; context?: number } = {}): ModelProfile {
+  const old = loadProfiles(path)[ref] as (ModelProfile & { record?: unknown }) | undefined;
+  const p = { ...profileOf(ref, { ...o, check }), base: normBase(base), ...(old?.record ? { record: old.record } : {}) };
+  saveProfile(path, p); return p;
+}
+const normBase = (b: string) => b.trim().replace(/\/+$/, "").toLowerCase();
+/** A saved profile as it holds now, at this address. A check made against another address (the model or the base URL
+ *  changed since), or one with no address on it, no longer counts: its tool verdict goes back to unknown (and a context
+ *  measured on that other server is dropped), so a stale pass can't qualify a model. A fail with no address stays. */
+export function currentProfile(p: ModelProfile | undefined, base: string): ModelProfile | undefined {
+  if (!p) return undefined;
+  if (p.base !== undefined && normBase(p.base) === normBase(base)) return p;
+  const { toolMs: _t, checked: _c, base: _b, ...rest } = p;
+  // no address: an older profile (or one wild.ts made from a guess); its context came from the catalog, so it stays
+  if (p.base === undefined) return p.tools !== "real" ? p : { ...rest, tools: "unknown" };
+  return { ...rest, tools: "unknown", context: undefined }; // measured on another server: nothing it measured holds here
+}
+/** Every saved profile, each as it holds at the address it routes to now. */
+export function currentProfiles(path: string, baseOf: (ref: string) => string): ModelProfile[] {
+  return Object.values(loadProfiles(path)).flatMap(p => { let b: string; try { b = baseOf(p.ref); } catch { return []; } const c = currentProfile(p, b); return c ? [c] : []; });
+}
+
+/** Kin's own model as a profile: what setup saved for it, if it still holds at the address it routes to now, else a
+ *  fresh guess from its name (tools unknown). */
+export function ownProfile(path: string, ref: string, baseOf: (ref: string) => string): ModelProfile {
+  let b: string | undefined; try { b = baseOf(ref); } catch {}
+  return (b !== undefined ? currentProfile(loadProfiles(path)[ref], b) : undefined) ?? profileOf(ref, { local: /^(ollama|lmstudio|llamacpp)\//.test(ref) });
 }
 
 /** After a helper's job: the files it said it changed that hold stand-in text instead of the real thing. */

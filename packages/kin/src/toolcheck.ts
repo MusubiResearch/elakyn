@@ -4,7 +4,11 @@
 // tool with the right path in tool_calls; a faked one leaves tool_calls empty and talks about it in the text instead.
 // Nothing is read: the probe stops at the request. It goes through the same brain (and so the same Gate host check)
 // as every other call.
+import { join } from "node:path";
 import type { Brain, ToolSpec } from "./brain/brain.ts";
+import type { Route } from "./auth/accounts.ts";
+import { isOllama, ollamaContext } from "./ollama.ts";
+import { recordToolCheck, type ModelProfile } from "./route.ts";
 
 export type ToolCheck = { ok: true; ms: number } | { ok: false; why: "faked" | "no-call" | "wrong-args" | "error"; detail: string; ms: number };
 export const PROBE_FILE = "kin-probe-7f3a.txt";
@@ -36,4 +40,12 @@ export function describeToolCheck(model: string, c: ToolCheck): string {
     "no-call": `${model} answered without using the tool, so I can't count on it for edits or commands.`,
     "wrong-args": `${model} called the tool with the wrong arguments.`,
     error: `I couldn't finish the tool check with ${model}.` }[c.why] + " I'll still chat with it; a larger model works better for tools.";
+}
+
+/** Setup's check, kept: the verdict goes into ~/.elakyn/models.json (where hand_off and the helper choice read it),
+ *  stamped with the address it was made against, so a new model or base URL doesn't inherit it. For Ollama the window it
+ *  really loaded the model with is kept too (the check just loaded it), so a model under a helper's floor doesn't qualify. */
+export async function keepToolCheck(home: string, ref: string, route: Route, check: ToolCheck, o: { local?: boolean; fetch?: typeof fetch } = {}): Promise<ModelProfile> {
+  const context = isOllama(route) ? (await ollamaContext(route.base, route.model, { fetch: o.fetch })).n : undefined;
+  return recordToolCheck(join(home, "models.json"), ref, route.base, check, { local: o.local, context });
 }
