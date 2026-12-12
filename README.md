@@ -15,22 +15,22 @@ Elakyn (EL-uh-kin) is a terminal coding environment with a single assistant, **K
 
 Bring your own model: any OpenAI-compatible or Anthropic API key, or a free or local model such as Ollama. No account is required, and there is no lock-in.
 
+<p align="center"><img src="docs/img/hero.png" alt="Kin in the Elakyn terminal: tool rows, a settled approval, and an approval card showing the exact diff" width="100%"></p>
+
+> **Status: v0.12.3 (pre-1.0).** Kin drives sandboxed Hermes, OpenCode and MCP organs end to end. Interfaces may change between minor releases; see the [CHANGELOG](CHANGELOG.md).
+
 <table>
 <tr><td><b>One body</b></td><td>Kin routes each tool call by ability: edit, search, shell, web. Hermes Agent (MIT) does the work today, fenced and loop-free, and keeps 4 of its 60 tools, adapts 4 and drops 52. There are no per-agent commands to learn.</td></tr>
 <tr><td><b>Fenced first</b></td><td>Organs run inside bubblewrap (Linux) or Seatbelt (macOS) with no network. Your keys, SSH folder, <code>~/.elakyn</code> and agent auth files are hidden. A new folder asks for trust before any tool starts.</td></tr>
 <tr><td><b>Asked, not assumed</b></td><td>Commands, edits and network use go through Kin's Gate, with the exact command or diff on the card. "Always" is offered only for plain commands, one project at a time.</td></tr>
-<tr><td><b>One memory</b></td><td>Intake is automatic, every note says who wrote it, and contradictions come to you. Dream and Reflect, which tidy it while you're away, are next on the roadmap.</td></tr>
-<tr><td><b>A real terminal app</b></td><td>Multiline composer, <code>/</code> and <code>@</code> menus, streaming markdown, inline diffs, approval cards, a plan strip, and esc to stop.</td></tr>
-<tr><td><b>Parallel threads</b></td><td>Run threads side by side. Sessions save as you go, and you can resume, fork, rename, search or export them. A dashboard (<code>ctrl+\</code>) shows everything at once: pin, search, and answer approvals right there.</td></tr>
+<tr><td><b>One memory</b></td><td>Intake is automatic, every note says who wrote it, and contradictions come to you. While you're away, Kin tidies it on her own: after a quarter hour idle she tidies, after an hour she Reflects, and after six she Dreams.</td></tr>
+<tr><td><b>A real terminal app</b></td><td>Multiline composer, <code>/</code> and <code>@</code> menus, streaming markdown, folding tool rows, approval cards that show the exact diff, and esc to stop.</td></tr>
+<tr><td><b>Parallel threads</b></td><td>Run threads side by side. Sessions save as you go, and you can resume, fork, rename, search or export them. The sidebar shows each agent and what it's doing right now, and <code>/agents</code> opens a live read-only view of one. A dashboard (<code>ctrl+\</code>) shows everything at once: pin, search, and answer approvals right there.</td></tr>
 <tr><td><b>Your keys stay yours</b></td><td>Keys stay with Kin, bound to their provider's host. Web search goes through a relay where Kin adds the key, so organs never see it. Keys never appear in argv, chat, the journal or an organ's environment.</td></tr>
 <tr><td><b>Rewind</b></td><td>Kin snapshots the project before each turn. <code>/rewind &lt;n&gt;</code> restores files and conversation to before turn n, and <code>/rewind undo</code> reverses it. It never runs git in your repository.</td></tr>
 <tr><td><b>Signed releases</b></td><td>Every release publishes a minisign-signed <code>SHASUMS256.txt</code>. The installer and <code>elakyn update</code> verify the signature and checksum before installing anything.</td></tr>
 <tr><td><b>Open about its parts</b></td><td><code>/status</code> shows each ability as ok, warn or down with a fix, plus a <b>Built on</b> list with every open-source part's licence, version and source, read live.</td></tr>
 </table>
-
-<p align="center"><img src="docs/img/working.png" alt="Kin working in the Elakyn terminal" width="90%"></p>
-
-> **Status: v0.12.3 (pre-1.0).** Kin drives sandboxed Hermes, OpenCode and MCP organs end to end. Interfaces may change between minor releases; see the [CHANGELOG](CHANGELOG.md).
 
 ---
 
@@ -71,11 +71,63 @@ elakyn update           # newest signed release on your channel (stable or next)
 elakyn --help           # everything else
 ```
 
-Inside, `/connect` adds a provider, `/status` shows what's working and what Kin is built on, `/sandbox` shows or changes the fence, `/rewind <n>` puts the files and the talk back to before turn n (`/rewind undo` reverses it, and it never touches git), and `ctrl+p` opens everything else.
+<p align="center"><img src="docs/img/home.png" alt="The Elakyn launch screen" width="49%"> <img src="docs/img/dashboard.png" alt="The thread dashboard" width="49%"></p>
 
-📖 **[Install →](docs/install.md)** · **[Configuration →](docs/configuration.md)** · **[Architecture →](docs/architecture.md)** · **[Security model →](docs/security-model.md)** · **[Roadmap →](docs/roadmap.md)**
+---
 
-<p align="center"><img src="docs/img/dashboard.png" alt="The thread dashboard" width="45%"> <img src="docs/img/home.png" alt="First launch" width="45%"></p>
+## In the app
+
+Type `/` for the command menu or `ctrl+p` for everything. The ones you'll reach for most:
+
+| Command | What it does |
+|---|---|
+| `/connect [provider]` | Add a model provider. The key goes in a hidden field, then your keychain, never into chat |
+| `/models`, `/model [name]` | Pick the model Kin thinks with |
+| `/status`, `/status details` | What's working, by ability, and the open-source parts Kin is built on. `details` adds the tools behind each ability |
+| `/sandbox [workspace\|read-only\|strict\|off]` | Show or change the fence. Turning it off asks first |
+| `/rewind`, `/rewind <n>`, `/rewind undo` | List the turns, put files and talk back to before turn n, or undo that. It never runs git |
+| `/goal <objective>` | Keep working toward an objective until it's verifiably done (`/goal status`, `pause`, `resume`, `clear`) |
+| `/web [tavily\|searxng <url>\|off]` | How Kin searches the web |
+| `/trust [revoke]` | This folder's trust: see it, be asked again, or forget it |
+| `/agents`, `/agent <name>` | Who's working on what, and a live read-only view of one agent at work |
+| `/accounts` | Each agent's accounts: which one it uses. Switch one or add another; keys go to your keychain |
+| `/mcp` | MCP servers: up or down, their tools, and the route a call takes |
+| `/new <name>`, `/fork`, `/rename`, `/resume`, `/dashboard` | Threads and sessions |
+| `/grants`, `/revoke` | See and take back standing permissions |
+| `/update`, `/quit` | Is there a newer Elakyn; check the journal, then exit |
+
+| Key | What it does |
+|---|---|
+| `ctrl+p` | Palette: commands, threads, models and themes |
+| `ctrl+\` | Dashboard: every thread at once. Pin, search, reply, and answer approvals there |
+| `ctrl+o` | Unfold every tool row and long diff. An open row says which part ran it |
+| `ctrl+r` | Resume a saved session: pick one from the list (it doesn't search your history) |
+| `ctrl+b` | Show or hide the sidebar |
+| `@` | Attach a file (`@path#20-45` sends just those lines) |
+| `esc` | Stop Kin mid-reply; what she said so far stays |
+| `enter` while she works | Queue your message; it sends when she's done |
+| `o` `a` `d` | On an approval card: allow once, always, or deny (or `←` `→` and `enter`) |
+
+<p align="center"><img src="docs/img/rewind.png" alt="/rewind listing the turns of a thread" width="49%"> <img src="docs/img/status.png" alt="/status with the Built on section" width="49%"></p>
+
+<p align="center"><img src="docs/img/accounts.png" alt="/accounts: each agent's accounts, the active one marked, keys shown only by their last four characters" width="80%"></p>
+
+Every command, key, environment variable and file is in **[docs/configuration.md](docs/configuration.md)**.
+
+---
+
+## Documentation
+
+| Section | What's covered |
+|---|---|
+| [Install](docs/install.md) | The curl installer, its options and builds, the fence it sets up first, uninstalling |
+| [Configuration](docs/configuration.md) | Slash commands, dashboard keys, the CLI, environment variables, the files in `~/.elakyn` |
+| [Architecture](docs/architecture.md) | Kin, her organs and the Gate: the parts, what happens in a turn, the principles |
+| [Security model](docs/security-model.md) | The layers of the fence, what isn't done yet, helper levels and wild mode |
+| [Roadmap](docs/roadmap.md) | What's now, what's next, and what's already here |
+| [Releasing](docs/releasing.md) | How a signed release is cut (maintainers) |
+| [Hermes organ audit](docs/research/organ-audit-hermes.md) | All 60 of Hermes Agent's tools, sorted into keep, adapt or drop, with the reasons |
+| [How installers work](docs/research-installers.md) | What we learned from the Hermes Agent, OpenCode and Grok Build installers |
 
 ---
 
@@ -94,6 +146,8 @@ Every coding agent ships its own permissions, its own memory and its own habits.
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Coding agents working on this repo should read [AGENTS.md](AGENTS.md) first.
+
+The screenshots in this README are drawn by the app itself: `packages/tui/scripts/readme-shots.sh` drives the real terminal app off-screen with sample content and writes them to `docs/img` (it needs Bun, Python 3 with Pillow, and the DejaVu Sans Mono font).
 
 ## Security
 
@@ -114,7 +168,7 @@ Musubi (結び) means a knot. In Shinto, musubi is the force that brings things 
 You talk to one assistant, Kin, but she isn't hiding what she runs on. Her tools come from open-source agents, and you can always see which:
 
 - **Folder trust.** Before Kin's tools start in a folder you haven't trusted, her Gate asks once: Allow once (this launch), Always (remembered in `~/.elakyn/trusted.json`, Kin's own state, never an agent's), or Deny (chat keeps working, with no tools, and no agent process starts). If files that make tools run code on their own appear there later, she asks again. `/trust revoke` in the app or `elakyn trust --revoke` in a shell forgets it.
-- **Built on.** `/status` lists each open-source part with its licence, its installed version (for an editable Hermes install, the source commit), its source link, what it gives Kin and whether it's running: today [Hermes Agent](https://github.com/NousResearch/hermes-agent) (MIT) for file editing, project search, commands and web search; [OpenCode](https://github.com/sst/opencode) (MIT), installable but not yet driven as a part of Kin; and the fence, [bubblewrap](https://github.com/containers/bubblewrap) (LGPL-2.0-or-later) or macOS Seatbelt. Every value is read live from the install or the running part. `/status details` lists the actual tools behind each ability (`write_file`, `patch`, `terminal`...) and whether each was kept as it is or adapted with Kin's rules on top, per [the audit](docs/research/organ-audit-hermes.md).
+- **Built on.** `/status` lists each open-source part with its licence, its installed version (for an editable Hermes install, the source commit), its source link, what it gives Kin and whether it's running: today [Hermes Agent](https://github.com/NousResearch/hermes-agent) (MIT) for file editing, project search, commands and web search; [OpenCode](https://github.com/sst/opencode) (MIT) for read-only code search (ripgrep and file search) when it's installed, fenced with no network; and the fence, [bubblewrap](https://github.com/containers/bubblewrap) (LGPL-2.0-or-later) or macOS Seatbelt. Every value is read live from the install or the running part. `/status details` lists the actual tools behind each ability (`write_file`, `patch`, `terminal`...) and whether each was kept as it is or adapted with Kin's rules on top, per [the audit](docs/research/organ-audit-hermes.md).
 - **Per step.** Expand a tool row (`ctrl+o`) to see which part ran it, from the journal entry the call left: for example `via Hermes Agent, fenced (bwrap), 0.6s · journal #42`. Folded rows stay one clean line.
 
 Hermes Agent and the other agents aren't bundled: Kin uses them from your own install. Elakyn's own code was written from scratch; we also studied the public code and docs of OpenClaw, pi, Goose, Codex CLI and Grok Build for ideas, and copied no code. [NOTICE](NOTICE) has the full credits. Thank you to all of them.
