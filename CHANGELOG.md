@@ -11,6 +11,10 @@
 - `/status` says **no key** on the Brain row when none is set, and no longer asks again about a host you allowed once this launch.
 - Setup's "What should I call you?" asks again, kindly, when the answer looks like a sentence.
 - An agent that hasn't run yet shows a quiet `·` in the sidebar ("ready, hasn't run yet" in its view), so it doesn't look like it's working.
+- **Hermes Agent 1.0 works.** Its installer puts a `/bin/sh` launcher at `~/.local/bin/hermes` instead of a Python script, so Kin couldn't find Hermes's Python and showed it as down. Kin now reads the Python, source and packages folder that 1.0's installer records, and still reads 0.x installs.
+- **Helpers can keep their state inside the sandbox.** With the home folder read-only, bubblewrap hid the helper's scratch folders under `~/.elakyn`; they're now bound back in.
+- A bare model name (`qwen2.5:3b`) with `ELAKYN_BASE_URL` goes to that provider, and Hermes helpers reach it through Kin's key relay too.
+- When an agent's turn fails, Kin shows the reason it gave, not just "error".
 - After `/rewind`, the header shows the restored talk's title (or the thread's name when no turn is left).
 
 ## 0.12.3 (2026-12-11)
