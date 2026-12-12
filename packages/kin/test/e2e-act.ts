@@ -2,12 +2,12 @@
 // real Hermes organ in bubblewrap -> the one Gate prompts -> results go back to the model -> Kin's final answer.
 // Skips like organ-hermes when Hermes or a sandbox is missing.
 import assert from "node:assert"; import { stepVia } from "../src/credits.ts"; import type { CallResult } from "../src/organs/registry.ts";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"; import { homedir } from "node:os"; import { join } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"; import { homedir, tmpdir } from "node:os"; import { join } from "node:path";
 import { startMockModel } from "./mock-model.ts";
 import { DevCore, type Effect } from "../src/core.ts"; import { Gate, type Answer } from "../src/gate.ts"; import { ModelLoop } from "../src/loop.ts"; import { detect } from "../src/sandbox.ts";
-import { OrganRegistry } from "../src/organs/registry.ts"; import { HermesOrgan, findHermesPython } from "../src/organs/hermes.ts";
+import { OrganRegistry } from "../src/organs/registry.ts"; import { HermesOrgan, findHermes } from "../src/organs/hermes.ts";
 
-let python: string | undefined; try { python = findHermesPython("/"); } catch {}
+let python: string | undefined, found: ReturnType<typeof findHermes> | undefined; try { found = findHermes(tmpdir()); python = found.python; } catch {}
 if (!python) { console.log("e2e-act: skipped (Hermes Agent isn't installed; set ELAKYN_HERMES_PYTHON)"); process.exit(0); }
 if (detect().backend === "none") { console.log(`e2e-act: skipped (no OS sandbox: ${detect().detail})`); process.exit(0); }
 
@@ -20,7 +20,7 @@ const m = await startMockModel(body => {
 });
 const core = new DevCore(ws); const asked: { e: Effect; why: string }[] = []; const answers: Answer[] = ["once", "always", "once"];
 const gate = new Gate(core, { async ask(e, why) { asked.push({ e, why }); return answers.shift() ?? "deny"; } });
-const organ = new HermesOrgan({ cwd: ws, core, python, state: join(root, "s"), sandbox: { mode: "workspace" }, hermesSrc: process.env.ELAKYN_HERMES_SRC });
+const organ = new HermesOrgan({ cwd: ws, core, python, state: join(root, "s"), sandbox: { mode: "workspace" }, hermesSrc: found?.src, site: found?.site, readable: found?.readable });
 const reg = new OrganRegistry({ core, gate, cwd: ws }); reg.add(organ, { edit: 10, search: 10, shell: 10 });
 try {
   await reg.start(); assert.ok((await reg.health()).hermes.ok);

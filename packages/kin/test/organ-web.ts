@@ -2,12 +2,12 @@
 // MOCK SearXNG through Kin's relay. Kin's Gate is asked about the provider's real host, the key never enters the fence,
 // and nothing inside the fence can use the relay on its own. Skips like organ-hermes when Hermes or a sandbox is missing.
 import assert from "node:assert"; import { createServer } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"; import { homedir } from "node:os"; import { join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"; import { homedir, tmpdir } from "node:os"; import { join } from "node:path";
 import { DevCore, type Effect } from "../src/core.ts"; import { Gate, type Answer } from "../src/gate.ts"; import { detect } from "../src/sandbox.ts";
-import { OrganRegistry } from "../src/organs/registry.ts"; import { HermesOrgan, findHermesPython } from "../src/organs/hermes.ts";
+import { OrganRegistry } from "../src/organs/registry.ts"; import { HermesOrgan, findHermes } from "../src/organs/hermes.ts";
 import { WebAccess, webKeyId } from "../src/organs/web.ts"; import { FileKeyring } from "../src/auth/keyring.ts";
 
-let python: string | undefined; try { python = findHermesPython("/"); } catch {}
+let python: string | undefined, found: ReturnType<typeof findHermes> | undefined; try { found = findHermes(tmpdir()); python = found.python; } catch {}
 if (!python) { console.log("organ-web: skipped (Hermes Agent isn't installed; set ELAKYN_HERMES_PYTHON)"); process.exit(0); }
 if (detect().backend === "none") { console.log(`organ-web: skipped (no OS sandbox: ${detect().detail})`); process.exit(0); }
 
@@ -27,7 +27,7 @@ const ring = new FileKeyring(join(kinHome, "credentials.json")); ring.set(webKey
 const core = new DevCore(ws, kinHome); const asked: Effect[] = []; const answers: Answer[] = [];
 const gate = new Gate(core, { async ask(e) { asked.push(e); return answers.shift() ?? "deny"; } });
 const web = new WebAccess({ choice: { provider: "tavily", base }, keyring: ring, core });
-const organ = new HermesOrgan({ cwd: ws, core, python, state, sandbox: { mode: "workspace" }, hermesSrc: process.env.ELAKYN_HERMES_SRC, web });
+const organ = new HermesOrgan({ cwd: ws, core, python, state, sandbox: { mode: "workspace" }, hermesSrc: found?.src, site: found?.site, readable: found?.readable, web });
 const reg = new OrganRegistry({ core, gate, cwd: ws, askTrust: false }); reg.add(organ);
 try {
   await reg.start(); const h = (await reg.health()).hermes; assert.ok(h.ok && h.fenced, h.why);
@@ -93,7 +93,7 @@ PY`;
   // SearXNG: search only, no key at all, same relay
   { const core2 = new DevCore(ws, kinHome); const g2 = new Gate(core2, { async ask() { return "once"; } });
     const sx = new WebAccess({ choice: { provider: "searxng", base: `${base}/sx` }, keyring: ring, core: core2 });
-    const o2 = new HermesOrgan({ cwd: ws, core: core2, python, state, sandbox: { mode: "workspace" }, hermesSrc: process.env.ELAKYN_HERMES_SRC, web: sx });
+    const o2 = new HermesOrgan({ cwd: ws, core: core2, python, state, sandbox: { mode: "workspace" }, hermesSrc: found?.src, site: found?.site, readable: found?.readable, web: sx });
     const r2 = new OrganRegistry({ core: core2, gate: g2, cwd: ws }); r2.add(o2); await r2.start();
     assert.deepEqual(r2.tools("web").map(t => t.name), ["web_search"]);
     const r = await r2.call("web_search", { query: "searx please" }); assert.ok(r.ok, r.text); assert.match(r.text, /SearXNG mock hit/);

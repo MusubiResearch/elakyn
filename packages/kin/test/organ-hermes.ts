@@ -3,15 +3,15 @@
 // Without them it says so and skips, like the sandbox suite does on machines without a sandbox.
 import assert from "node:assert";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DevCore, type Effect } from "../src/core.ts";
 import { Gate, type Answer } from "../src/gate.ts";
 import { detect } from "../src/sandbox.ts";
 import { OrganRegistry } from "../src/organs/registry.ts";
-import { HermesOrgan, findHermesPython } from "../src/organs/hermes.ts";
+import { HermesOrgan, findHermes } from "../src/organs/hermes.ts";
 
-let python: string | undefined; try { python = findHermesPython("/"); } catch {}
+let python: string | undefined, found: ReturnType<typeof findHermes> | undefined; try { found = findHermes(tmpdir()); python = found.python; } catch {}
 if (!python) { console.log("organ-hermes: skipped (Hermes Agent isn't installed; set ELAKYN_HERMES_PYTHON)"); process.exit(0); }
 if (detect().backend === "none") { console.log(`organ-hermes: skipped (no OS sandbox: ${detect().detail})`); process.exit(0); }
 
@@ -22,7 +22,7 @@ for (const d of [ws, outside, state]) mkdirSync(d, { recursive: true });
 writeFileSync(join(outside, "keep.txt"), "mine");
 const core = new DevCore(ws); const asked: Effect[] = []; const answers: Answer[] = [];
 const gate = new Gate(core, { async ask(e) { asked.push(e); return answers.shift() ?? "deny"; } });
-const organ = new HermesOrgan({ cwd: ws, core, python, state, sandbox: { mode: "workspace" }, hermesSrc: process.env.ELAKYN_HERMES_SRC });
+const organ = new HermesOrgan({ cwd: ws, core, python, state, sandbox: { mode: "workspace" }, hermesSrc: found?.src, site: found?.site, readable: found?.readable });
 const reg = new OrganRegistry({ core, gate, cwd: ws, askTrust: false }); reg.add(organ);
 try {
   await reg.start();
@@ -80,7 +80,7 @@ try {
   await new Promise(r => setTimeout(r, 4500)); assert.ok(!existsSync(join(ws, "late.txt")), "the cancelled command never finished");
   // a call that hangs past its timeout does the same
   { const core2 = new DevCore(ws); const g2 = new Gate(core2, { async ask() { return "once"; } });
-    const o2 = new HermesOrgan({ cwd: ws, core: core2, python, state, sandbox: { mode: "workspace" }, hermesSrc: process.env.ELAKYN_HERMES_SRC, callTimeoutMs: 1500 });
+    const o2 = new HermesOrgan({ cwd: ws, core: core2, python, state, sandbox: { mode: "workspace" }, hermesSrc: found?.src, site: found?.site, readable: found?.readable, callTimeoutMs: 1500 });
     const r2 = new OrganRegistry({ core: core2, gate: g2, cwd: ws }); r2.add(o2); await r2.start(); assert.ok((await r2.health()).hermes.ok);
     const r = await r2.call("terminal", { command: "sleep 4 && touch late2.txt" }); assert.equal(r.unavailable, true, r.text);
     assert.match(r2.weaker()[0]?.why ?? "", /didn't answer tools\/call/); await new Promise(res => setTimeout(res, 4000));

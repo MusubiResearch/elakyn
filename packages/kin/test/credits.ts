@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { DevCore } from "../src/core.ts";
 import { Gate } from "../src/gate.ts";
 import { OrganRegistry } from "../src/organs/registry.ts";
-import { HERMES_TOOLS, findHermesPython } from "../src/organs/hermes.ts";
+import { HERMES_TOOLS, findHermes } from "../src/organs/hermes.ts";
 import type { Capability, Organ, OrganHealth, OrganTool, ToolOutput } from "../src/organs/organ.ts";
 import { abilitySkills, builtOn, fenceInfo, hermesInstall, noticeLicense, opencodeInstall, stepVia, NOTICE_PATH } from "../src/credits.ts";
 import { plainWhy } from "../src/status.ts";
@@ -63,10 +63,10 @@ try {
     const proj = join(root, "proj"); mkdirSync(proj); // the binary must live outside the project, or it's refused
     const i = opencodeInstall(proj, env, ""); assert.equal(i.found, true, JSON.stringify(i)); assert.equal(i.version, "9.8.7"); assert.equal(i.license, "0BSD");
     const oc = (await builtOn({ cwd: proj, env, notice: "" })).find(p => p.id === "opencode")!;
-    assert.deepEqual(oc.lines, ["0BSD (its package.json (opencode-ai))", `9.8.7 at ${realpathSync(bin)}`, "installed, joins as an organ in a later sprint"]); }
+    assert.deepEqual(oc.lines, ["0BSD (its package.json (opencode-ai))", `9.8.7 at ${realpathSync(bin)}`, "installed, not started this launch"]); }
   { const notice = "OpenCode (https://opencode.ai)\n  MIT License. Kin's OpenCode spool speaks ACP.\n\nbubblewrap (x)\n  LGPL-2.0-or-later. Used as an external program.\n";
     const oc = (await builtOn({ cwd: root, env: { PATH: "/nonexistent" }, notice })).find(p => p.id === "opencode")!;
-    assert.deepEqual(oc.lines, ["MIT (from NOTICE: not installed)", "not installed; joins as an organ in a later sprint"]);
+    assert.deepEqual(oc.lines, ["MIT (from NOTICE: not installed)", "not installed (elakyn spool add opencode installs it)"]);
     const none = (await builtOn({ cwd: root, env: { PATH: "/nonexistent" }, notice: "" })).find(p => p.id === "opencode")!;
     assert.match(none.lines[0], /^licence not read/, "no install and no NOTICE: no licence is made up"); }
   // the NOTICE this repository ships, read now
@@ -138,13 +138,14 @@ try {
     assert.deepEqual(h.lines.slice(2), ["not running: stopped working"]); assert.equal(h.state, "down"); }
 
   // ---- 7. the real Hermes install, where there is one: versus independent reads
-  let py: string | undefined; try { py = findHermesPython("/"); } catch {}
+  let py: string | undefined, site: string | undefined; try { ({ python: py, site } = findHermes(tmpdir())); } catch {}
+  const pre = site ? `import site; site.addsitedir(${JSON.stringify(site)}); ` : ""; // Hermes 1.0 keeps its packages apart
   if (!py) console.log("credits: the real-install check is skipped (Hermes Agent isn't installed; set ELAKYN_HERMES_PYTHON)");
   else {
     const i = hermesInstall(root);
-    const ver = spawnSync(py, ["-c", "import importlib.metadata as m; print(m.version('hermes-agent'))"], { encoding: "utf8" }).stdout.trim();
+    const ver = spawnSync(py, ["-c", pre + "import importlib.metadata as m; print(m.version('hermes-agent'))"], { encoding: "utf8" }).stdout.trim();
     assert.equal(i.version, ver, "the version Python itself reports");
-    const lic = spawnSync(py, ["-c", "import importlib.metadata as m; d=m.metadata('hermes-agent'); print(d.get('License-Expression') or d.get('License'))"], { encoding: "utf8" }).stdout.trim();
+    const lic = spawnSync(py, ["-c", pre + "import importlib.metadata as m; d=m.metadata('hermes-agent'); print(d.get('License-Expression') or d.get('License'))"], { encoding: "utf8" }).stdout.trim();
     assert.equal(i.license, lic);
     if (i.editable) {
       const head = spawnSync("git", ["-C", i.src!, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
