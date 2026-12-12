@@ -156,7 +156,9 @@ export function hermesRunner(o: { core: CoreBridge; home: string; route: (ref: s
     if (a.helper !== "hermes") throw new Error(`${a.helper} isn't wired as a helper yet`);
     const route = o.route(a.model); let lease: Lease | undefined;
     if (route.key) { const relay = o.relay ?? keyRelay(); await relay.start(); const host = new URL(route.base).host.toLowerCase(), fallback = route.key;
-      lease = relay.lease({ agent: "hermes", provider: route.provider, base: route.base, key: o.keySource?.("hermes", route.provider) ?? (() => ({ key: fallback, host, account: "system" })) }); }
+      // its account, else Kin's login; a bare model on ELAKYN_BASE_URL (provider "env") is in no account, so its own key
+      const viaEnv = () => ({ key: fallback, host, account: "system" });
+      lease = relay.lease({ agent: "hermes", provider: route.provider, base: route.base, key: route.provider === "env" ? viaEnv : o.keySource?.("hermes", route.provider) ?? viaEnv }); }
     const h = hermesHelper({ route, lease, home: mkdtempSync(join(o.home, "helper-")), cwd: scratch, core: o.core, gate: ctx.gate,
       sandboxMode: o.sandboxMode(), unsafe: o.unsafe, level: ctx.level, checkpoint: ctx.checkpoint ? { socket: ctx.checkpoint.socket } : undefined });
     const stop = () => { void h.sleep(); }; signal.addEventListener("abort", stop, { once: true });

@@ -29,6 +29,12 @@ export class ModelLoop implements Loop, Solver, Drafter {
     if (this.router && this.model.includes("/")) return brainFor(this.router(this.model));
     return brainFor({ provider: "env", model: this.model, base: this.base, key: process.env.ELAKYN_API_KEY });
   }
+  /** Where a model's requests go, picked the way brain() picks: a provider/model through Accounts, a bare name through
+   *  ELAKYN_BASE_URL (and ELAKYN_API_KEY). Helpers take the same route, so a bare model works for them too. */
+  route(ref: string): Route {
+    if (this.router && ref.includes("/")) return this.router(ref);
+    return { provider: "env", model: ref, base: this.base, key: process.env.ELAKYN_API_KEY };
+  }
   private pool?: Pool; private lastAsk = "";
   /** The shared pool: Kin reads the same lessons her helpers do. */
   setPool(p: Pool) { this.pool = p; }
