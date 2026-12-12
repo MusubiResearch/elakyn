@@ -11,7 +11,7 @@ import { DevCore, type Effect } from "../src/core.ts";
 import { Gate, type Answer } from "../src/gate.ts";
 import { TrustStore } from "../src/trust.ts";
 import { OrganRegistry } from "../src/organs/registry.ts";
-import { HermesOrgan, findHermesPython } from "../src/organs/hermes.ts";
+import { HermesOrgan, findHermes } from "../src/organs/hermes.ts";
 import type { Organ, OrganHealth, OrganTool, ToolOutput } from "../src/organs/organ.ts";
 import { detect } from "../src/sandbox.ts";
 
@@ -76,7 +76,7 @@ try {
   console.log("trust: Gate once / always / deny, the store, change detection and revoke: all passed");
 
   // ---- 4. real Hermes in real bwrap: deny means no organ process
-  let python: string | undefined; try { python = findHermesPython("/"); } catch {}
+  let python: string | undefined, found: ReturnType<typeof findHermes> | undefined; try { found = findHermes(tmpdir()); python = found.python; } catch {}
   if (!python) console.log("trust: the bwrap integration part is skipped (Hermes Agent isn't installed; set ELAKYN_HERMES_PYTHON)");
   else if (detect().backend === "none") console.log(`trust: the bwrap integration part is skipped (no OS sandbox: ${detect().detail})`);
   else {
@@ -86,7 +86,7 @@ try {
     try {
       const stateNo = join(home, "state-denied"), core = new DevCore(proj), a = asker(["deny"]);
       const gate = new Gate(core, a, undefined, { trust: new TrustStore(join(home, "kin")) });
-      const reg = new OrganRegistry({ core, gate, cwd: proj }); reg.add(new HermesOrgan({ cwd: proj, core, python, state: stateNo, sandbox: { mode: "workspace" }, hermesSrc: process.env.ELAKYN_HERMES_SRC }));
+      const reg = new OrganRegistry({ core, gate, cwd: proj }); reg.add(new HermesOrgan({ cwd: proj, core, python, state: stateNo, sandbox: { mode: "workspace" }, hermesSrc: found?.src, site: found?.site, readable: found?.readable }));
       await reg.start();
       assert.deepEqual(a.asked.map(x => x.e), [{ t: "trust", dir: proj }], "the trust question came first, and was the only one");
       assert.equal(existsSync(stateNo), false, "denied: the organ's state folder was never made");
@@ -99,7 +99,7 @@ try {
       // positive control: allow once, and the same checks see the process, the state folder and the fence
       const stateYes = join(home, "state-once"), core2 = new DevCore(proj), b = asker(["once"]);
       const g2 = new Gate(core2, b, undefined, { trust: new TrustStore(join(home, "kin")) });
-      const r2 = new OrganRegistry({ core: core2, gate: g2, cwd: proj }); const organ = new HermesOrgan({ cwd: proj, core: core2, python, state: stateYes, sandbox: { mode: "workspace" }, hermesSrc: process.env.ELAKYN_HERMES_SRC });
+      const r2 = new OrganRegistry({ core: core2, gate: g2, cwd: proj }); const organ = new HermesOrgan({ cwd: proj, core: core2, python, state: stateYes, sandbox: { mode: "workspace" }, hermesSrc: found?.src, site: found?.site, readable: found?.readable });
       r2.add(organ); await r2.start();
       try {
         assert.equal((await r2.health()).hermes.ok, true, "allowed once: the organ is up");

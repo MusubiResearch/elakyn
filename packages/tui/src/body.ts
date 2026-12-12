@@ -3,7 +3,7 @@
 // to the Hermes organ for now), and the one Gate asks on the approval card like everything else.
 import { relative } from "node:path";
 import { LspOrgan, lspFor, OpenCodeOrgan, McpOrgan, loadMcpServers, mcpProfile, fenceFirst, clean, redactSecrets, HelpersOrgan, hermesRunner, helperInstalled, routeChatJob, detect as detectSandbox, type Pool, type ModelProfile, type Route, type KeyRelay, type KeySource } from "../../kin/src/index.ts";
-import { OrganRegistry, HermesOrgan, nameOf, type OrganStep, findHermesPython, turnNotes, webFromHome, plainWhy, abilities, loadWebChoice, webKeyId, builtOn, abilitySkills, stepVia, type AbilityRow, type CoreBridge, type Gate, type ModelLoop, type Msg, type CallResult, type Keyring, type SandboxMode } from "../../kin/src/index.ts";
+import { OrganRegistry, HermesOrgan, nameOf, type OrganStep, findHermesPython, findHermes, turnNotes, webFromHome, plainWhy, abilities, loadWebChoice, webKeyId, builtOn, abilitySkills, stepVia, type AbilityRow, type CoreBridge, type Gate, type ModelLoop, type Msg, type CallResult, type Keyring, type SandboxMode } from "../../kin/src/index.ts";
 import { basename } from "node:path";
 import { mcpServers } from "./cli/scan.ts";
 import type { App, AbilityDot, AgentRow, McpRow, McpView } from "./app.ts";
@@ -129,14 +129,14 @@ export class Body {
   async start(): Promise<void> {
     if (this.registry || this.starting) return this.starting;
     return (this.starting = (async () => {
-      const { core, gate, cwd } = this.o; let python: string;
+      const { core, gate, cwd } = this.o; let python: string, found: ReturnType<typeof findHermes> | undefined;
       const env = this.o.env ?? process.env; let noHermes: string | undefined;
-      try { python = findHermesPython(cwd, env); } catch (e: any) { noHermes = String(e?.message ?? e); python = ""; }
+      try { found = findHermes(cwd, env); python = found.python; } catch (e: any) { noHermes = String(e?.message ?? e); python = ""; }
       const reg = new OrganRegistry({ core, gate, cwd }); this.absent = []; this.lastParts = undefined;
       reg.watch(e => this.onStep?.(e)); // read-only: the agent list hears each step; nothing flows back
       if (!python) this.absent.push({ id: "hermes", why: noHermes ?? "not installed" });
       if (python) { const web = webFromHome(this.o.home, this.o.keyring, core, env); this.webOn = !!web;
-        reg.add(new HermesOrgan({ cwd, core, python, sandbox: { mode: this.o.sandbox(), unsafe: this.o.unsafe }, web, hermesSrc: env.ELAKYN_HERMES_SRC }),
+        reg.add(new HermesOrgan({ cwd, core, python, sandbox: { mode: this.o.sandbox(), unsafe: this.o.unsafe }, web, hermesSrc: found?.src, site: found?.site, readable: found?.readable }),
           { edit: 10, search: 10, shell: 10, web: 10 }); }
       // OpenCode: its read-only code search (ripgrep, files), fenced with no network; ELAKYN_OPENCODE_ORGAN=off skips it
       if (env.ELAKYN_OPENCODE_ORGAN !== "off" && !helperInstalled(env.ELAKYN_OPENCODE ?? "opencode", cwd, env)) this.absent.push({ id: "opencode", why: "OpenCode isn't installed (elakyn spool add opencode)" });

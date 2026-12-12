@@ -7,7 +7,8 @@
 // her Gate. Every terminal command is an exec effect, so the Gate sees all of them, not only the ones Hermes's own
 // scanner flags (its hardline blocklist still runs inside the host, as a second line).
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CoreBridge, Effect } from "../core.ts";
@@ -77,14 +78,47 @@ export const HERMES_TOOLS: Record<string, Spec> = {
 /** On by default: files and the shell. Web is added when Kin has a provider (options.web); vision stays off. */
 export const HERMES_DEFAULT_TOOLS = ["read_file", "search_files", "write_file", "patch", "terminal"];
 
-/** The Python that Hermes is installed in: ELAKYN_HERMES_PYTHON, else the one named by the `hermes` command's #! line. */
-export function findHermesPython(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
-  if (env.ELAKYN_HERMES_PYTHON) return env.ELAKYN_HERMES_PYTHON;
-  const bin = resolveBin("hermes", cwd, env); const first = readFileSync(bin, "utf8").slice(0, 400).split("\n")[0];
-  const m = first.match(/^#!\s*(\S+)(?:\s+(\S+))?/); if (!m) throw new Error("Hermes is installed, but I can't tell which Python it uses.");
-  const py = m[1].endsWith("/env") ? m[2] : m[1]; if (!py) throw new Error("Hermes is installed, but I can't tell which Python it uses.");
-  return py;
+/** Where Hermes is installed: the Python it runs on and, for Hermes 1.0's installer, the source checkout and the
+ *  packages folder that Python needs. Hermes 0.x's `hermes` was a Python script (#! names its venv's python). 1.0's is a
+ *  /bin/sh launcher (~/.local/bin/hermes execs ~/.hermes/hermes-agent/.hermes/bin/hermes, which execs a standalone
+ *  python3 -I with the checkout on sys.path); its packages live in the environment recorded in
+ *  <Hermes home>/installs/<sha256(checkout)[:16]>/facts.json. ELAKYN_HERMES_PYTHON and ELAKYN_HERMES_SRC override.
+ *  readable: what the fence must also let that Python read (the packages' environment). */
+export interface HermesInstallPaths { python: string; src?: string; site?: string; readable: string[];
+  /** 1.0: <Hermes home>/installs/<key>, where Hermes's own launcher keeps its locks and leases. */ state?: string }
+export function findHermes(cwd: string, env: NodeJS.ProcessEnv = process.env, command = "hermes"): HermesInstallPaths {
+  if (env.ELAKYN_HERMES_PYTHON) return { python: env.ELAKYN_HERMES_PYTHON, src: env.ELAKYN_HERMES_SRC || undefined, readable: [] };
+  let bin = resolveBin(command, cwd, env);
+  for (let hop = 0; hop < 4; hop++) {
+    const text = readFileSync(bin, "utf8").slice(0, 64_000), first = text.split("\n")[0];
+    const m = first.match(/^#!\s*(\S+)(?:\s+(\S+))?/); if (!m) break;
+    const interp = m[1].endsWith("/env") ? m[2] : m[1]; if (!interp) break;
+    if (!/(^|\/)(sh|bash|dash|zsh)$/.test(interp)) return { python: interp, src: env.ELAKYN_HERMES_SRC || undefined, readable: [] };
+    // a shell launcher: follow its `exec <absolute path>`
+    const ex = text.match(/^\s*exec\s+("?)(\/[^\s"']+)\1/m); if (!ex) break;
+    if (/\/python[\d.]*$/.test(ex[2])) {
+      const src = env.ELAKYN_HERMES_SRC || text.match(/sys\.path\.insert\(0,\s*(?:'"'"'|["'])(\/[^'"]+?)(?:'"'"'|["'])\)/)?.[1];
+      const e = src ? hermesEnvironment(src) : undefined, site = e ? sitePackages(e.venv) : undefined;
+      return { python: ex[2], src, site, readable: site && e ? [e.venv] : [], state: e?.state };
+    }
+    bin = resolveBin(ex[2], cwd, env); // refuses one inside the project
+  }
+  throw new Error("Hermes is installed, but I can't tell which Python it uses.");
 }
+/** The environment Hermes 1.0's installer recorded for this checkout (its home is the checkout's parent, ~/.hermes). */
+function hermesEnvironment(src: string): { venv: string; state: string } | undefined {
+  try { const root = realpathSync(src), state = join(dirname(root), "installs", createHash("sha256").update(root).digest("hex").slice(0, 16));
+    const j = JSON.parse(readFileSync(join(state, "facts.json"), "utf8"));
+    const v = j?.packages?.venv?.environment; return typeof v === "string" && isAbsolute(v) && existsSync(v) ? { venv: v, state } : undefined; } catch { return undefined; }
+}
+function sitePackages(venv: string): string | undefined {
+  try { for (const lib of ["lib", "lib64"]) { const d = join(venv, lib); if (!existsSync(d)) continue;
+    const v = readdirSync(d).find(n => /^python\d/.test(n) && existsSync(join(d, n, "site-packages"))); if (v) return join(d, v, "site-packages"); } } catch {}
+  return undefined;
+}
+
+/** The Python that Hermes is installed in (see findHermes). */
+export function findHermesPython(cwd: string, env: NodeJS.ProcessEnv = process.env): string { return findHermes(cwd, env).python; }
 
 export interface HermesOrganOptions {
   cwd: string; core: CoreBridge;
@@ -92,6 +126,8 @@ export interface HermesOrganOptions {
   python?: string;
   /** A Hermes source checkout to put on sys.path (only when it isn't installed into that Python). */
   hermesSrc?: string;
+  /** Hermes 1.0: the site-packages its installer recorded, and the folders that Python must also read (see findHermes). */
+  site?: string; readable?: string[];
   tools?: string[];
   sandbox?: { mode?: SandboxMode; network?: boolean; unsafe?: boolean };
   /** The host script (tests). Default organs/hermes_host.py, or the copy a release binary carries. */
@@ -132,13 +168,14 @@ export class HermesOrgan implements Organ {
     const state = this.o.state ?? harnessState("elakyn-hermes-organ")[0];
     mkdirSync(state, { recursive: true, mode: 0o700 });
     const venv = dirname(dirname(resolve(pyAbs))), real = dirname(dirname(resolveBin(pyAbs, cwd)));
-    const readable = [venv, real, dirname(host), ...(this.o.hermesSrc ? [this.o.hermesSrc] : [])];
+    const readable = [venv, real, dirname(host), ...(this.o.hermesSrc ? [this.o.hermesSrc] : []), ...(this.o.readable ?? [])];
     // network is off unless asked for: files and the shell need none, and web tools go through Kin's relay (organs/web.ts)
     const f = this.fence = wrap(pyAbs, ["-I", "-B", host], // -I: no PYTHON* variables, no user site, no project folder on sys.path
       { mode, workspace: cwd, network: sb.network ?? false, state: [state], readable });
     this.o.core.journal("organ.sandbox", { organ: this.id, backend: f.backend, mode: f.mode, network: sb.network ?? false, note: f.note });
     const env = minimalEnv({ HERMES_HOME: state, TERMINAL_ENV: "local", TERMINAL_CWD: cwd, ELAKYN_ORGAN_TOOLS: wanted.join(","),
-      PYTHONDONTWRITEBYTECODE: "1", PYTHONUNBUFFERED: "1", ...(web ? { ELAKYN_WEB_PROVIDER: web.provider.id } : {}), ...(this.o.hermesSrc ? { ELAKYN_HERMES_SRC: this.o.hermesSrc } : {}), ...f.env });
+      PYTHONDONTWRITEBYTECODE: "1", PYTHONUNBUFFERED: "1", ...(web ? { ELAKYN_WEB_PROVIDER: web.provider.id } : {}), ...(this.o.hermesSrc ? { ELAKYN_HERMES_SRC: this.o.hermesSrc } : {}),
+      ...(this.o.site ? { ELAKYN_HERMES_SITE: this.o.site } : {}), ...f.env });
     this.p = spawn(f.bin, f.args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
     this.exited = undefined;
     this.p.stdout.setEncoding("utf8"); this.p.stdout.on("data", (s: string) => this.read(s));

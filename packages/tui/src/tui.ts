@@ -49,7 +49,7 @@ const accounts = new Accounts({ home: defaultHome(), keyring, journal: (k, b) =>
 loop.setRouter(ref => accounts.route(ref)); if (accounts.defaultModel) loop.setModel(accounts.defaultModel); const histories = new Map<string, Msg[]>(); const hist = (t: string) => histories.get(t) ?? (histories.set(t, []), histories.get(t)!);
 // her hands: the organs (Hermes's file, search and shell tools for now), started on first use. ELAKYN_TOOLS=off answers without them.
 const body = new Body({ core, gate, cwd: process.cwd(), home: defaultHome(), keyring, sandbox: () => sandboxMode, unsafe,
-  helpers: { pool, route: ref => accounts.route(ref), keys: { relay: keyRelay((k, b) => core.journal(k, b)), source: (ag, p) => accounts.keySource(ag, p) }, own: () => loadProfiles(join(defaultHome(), "models.json"))[loop.modelName] ?? profileOf(loop.modelName, { local: /^(ollama|lmstudio|llamacpp)\//.test(loop.modelName) }) } }); let toldWeaker = false;
+  helpers: { pool, route: ref => loop.route(ref), keys: { relay: keyRelay((k, b) => core.journal(k, b)), source: (ag, p) => accounts.keySource(ag, p) }, own: () => loadProfiles(join(defaultHome(), "models.json"))[loop.modelName] ?? profileOf(loop.modelName, { local: /^(ollama|lmstudio|llamacpp)\//.test(loop.modelName) }) } }); let toldWeaker = false;
 // off for this launch (ELAKYN_TOOLS=off), or because you chose in setup not to let her drive Hermes Agent's tools
 const toolsOff = () => process.env.ELAKYN_TOOLS === "off" ? "tools are off for this launch (ELAKYN_TOOLS=off)"
   : prefs.control?.hermes === false ? "tools are off: you chose in setup not to let me use Hermes Agent's tools" : undefined;

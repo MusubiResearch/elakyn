@@ -290,6 +290,13 @@ def main() -> int:
     src = os.environ.get("ELAKYN_HERMES_SRC")
     if src and src not in sys.path:
         sys.path.insert(0, src)
+    deps = os.environ.get("ELAKYN_HERMES_SITE")
+    if deps and os.path.isdir(deps):
+        # Hermes 1.0 keeps its packages outside the checkout, in the environment its installer recorded (Kin finds it
+        # in <Hermes home>/installs/<key>/facts.json). Added directly: Hermes's own bootstrap would take a lock there,
+        # and the fence keeps that folder read-only.
+        import site
+        site.addsitedir(deps)
     wire = Wire(out)
     host = Host(wanted)
     web = os.environ.get("ELAKYN_WEB_PROVIDER", "")

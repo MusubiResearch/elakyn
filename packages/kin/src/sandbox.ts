@@ -18,7 +18,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 export type SandboxMode = "workspace" | "read-only" | "strict" | "off";
 export type Backend = "seatbelt" | "bwrap" | "none";
@@ -117,8 +117,18 @@ function bwrap(bin: string, args: string[], mode: SandboxMode, ws: string, net: 
   a.push("--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp");
   if (mode === "workspace") a.push("--bind", ws, ws);
   for (const d of state) if (existsSync(d)) a.push("--bind", d, d);
+  // Kin's own scratch places live in her home (a helper's copy of the project in ~/.elakyn/shuttle, its HERMES_HOME in
+  // ~/.elakyn/helper-*), which the hide below covers. Bind those back, and only those: never Kin's home itself or
+  // anything in another secret folder.
+  const kinHome = secrets[0] && existsSync(secrets[0]) ? real(secrets[0]) : "";
+  const scratch = (d: string) => !!kinHome && existsSync(d) && d !== kinHome && d.startsWith(kinHome + sep) && !secrets.slice(1).some(x => d === x || d.startsWith(x + sep));
+  const back: [string, string][] = mode === "strict" ? [] : [...(scratch(ws) ? [[mode === "workspace" ? "--bind" : "--ro-bind", ws] as [string, string]] : []),
+    ...state.filter(scratch).map(d => ["--bind", d] as [string, string])];
   if (mode !== "strict") for (const s of secrets) { if (!existsSync(s)) continue;
-    a.push(...(statSync(s).isDirectory() ? ["--tmpfs", s, "--remount-ro", s] : ["--ro-bind", "/dev/null", s])); }
+    if (!statSync(s).isDirectory()) { a.push("--ro-bind", "/dev/null", s); continue; }
+    // the mount points for the scratch binds are made in the empty tmpfs before it turns read-only (bwrap can't mkdir after)
+    a.push("--tmpfs", s); if (real(s) === kinHome) for (const [, d] of back) a.push("--dir", d); a.push("--remount-ro", s); }
+  for (const [flag, d] of back) a.push(flag, d, d);
   for (const p of protectedIn) if (existsSync(p)) a.push("--ro-bind", p, p);
   a.push("--chdir", ws, "--", bin, ...args);
   return { bin: "bwrap", args: a, backend: "bwrap", mode, env: { TMPDIR: "/tmp" } };

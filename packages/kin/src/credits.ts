@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import type { Entry } from "./core.ts";
 import type { Capability } from "./organs/organ.ts";
 import type { OrganRegistry } from "./organs/registry.ts";
-import { findHermesPython } from "./organs/hermes.ts";
+import { findHermes } from "./organs/hermes.ts";
 import { resolveBin } from "./safety.ts";
 import { detect, type Backend } from "./sandbox.ts";
 
@@ -89,8 +89,8 @@ export function gitHead(dir: string): { commit?: string; branch?: string; remote
   return { commit, branch, remote };
 }
 export function hermesInstall(cwd: string, env: NodeJS.ProcessEnv = process.env): HermesInstall {
-  let py: string; try { py = findHermesPython(cwd, env); } catch (e: any) { return { found: false, why: String(e?.message ?? e).split("\n")[0] }; }
-  const roots = [...new Set([dirname(dirname(py)), dirname(dirname(real(py)))])], sites: string[] = [];
+  let py: string, site: string | undefined, checkout: string | undefined; try { ({ python: py, site, src: checkout } = findHermes(cwd, env)); } catch (e: any) { return { found: false, why: String(e?.message ?? e).split("\n")[0] }; }
+  const roots = [...new Set([dirname(dirname(py)), dirname(dirname(real(py)))])], sites: string[] = site ? [site] : []; // Hermes 1.0 keeps its packages apart
   for (const r of roots) for (const lib of ["lib", "lib64"]) { const d = join(r, lib); if (!isDir(d)) continue;
     for (const v of readdirSync(d)) if (/^python\d/.test(v) && isDir(join(d, v, "site-packages"))) sites.push(join(d, v, "site-packages")); }
   for (const r of roots) if (isDir(join(r, "Lib", "site-packages"))) sites.push(join(r, "Lib", "site-packages"));
@@ -108,7 +108,8 @@ export function hermesInstall(cwd: string, env: NodeJS.ProcessEnv = process.env)
   // source: an editable install points at a checkout; read its commit and remote. Otherwise the metadata's URLs.
   let direct: any; try { direct = JSON.parse(read(join(info, "direct_url.json")) ?? "null"); } catch {}
   if (direct?.dir_info?.editable && typeof direct.url === "string" && direct.url.startsWith("file://")) {
-    out.editable = true; out.src = fileURLToPath(direct.url); const g = gitHead(out.src);
+    // Hermes 1.0 installs from a staged copy; the checkout its launcher runs is the one to read
+    out.editable = true; out.src = site && checkout ? checkout : fileURLToPath(direct.url); const g = gitHead(out.src);
     out.commit = g.commit; out.branch = g.branch; if (g.remote) out.source = httpsLink(g.remote);
     if (!out.license) { const l = licenseFromText(read(join(out.src, "LICENSE"))); if (l) { out.license = l; out.licenseFrom = "the checkout's LICENSE file"; } }
   } else if (direct?.vcs_info?.commit_id) { out.commit = direct.vcs_info.commit_id; if (direct.url) out.source = httpsLink(direct.url); }
@@ -196,8 +197,8 @@ export async function builtOn(o: { cwd: string; env?: NodeJS.ProcessEnv; registr
   { const i = opencodeInstall(o.cwd, env, o.notice), wired = o.registry?.has("opencode");
     const lic = i.license ? `${i.license} (${i.licenseFrom})` : "licence not read (not installed, and no NOTICE beside this install)";
     if (i.found) rows.push({ id: "opencode", title: "OpenCode", state: wired && o.registry?.part("opencode")?.up ? "ok" : "off",
-      lines: [lic, `${i.version} at ${i.path}`, wired ? `wired as an organ, ${o.registry!.part("opencode")!.up ? "running" : "not running"}` : "installed, joins as an organ in a later sprint"] });
-    else rows.push({ id: "opencode", title: "OpenCode", state: "off", lines: [lic, `${i.why === "not installed" ? "not installed" : i.why}; joins as an organ in a later sprint`] }); }
+      lines: [lic, `${i.version} at ${i.path}`, wired ? `wired as an organ, ${o.registry!.part("opencode")!.up ? "running" : "not running"}` : "installed, not started this launch"] });
+    else rows.push({ id: "opencode", title: "OpenCode", state: "off", lines: [lic, i.why === "not installed" ? "not installed (elakyn spool add opencode installs it)" : i.why] }); }
   // the fence
   { const f = fenceInfo(env, o.detected ?? detect(), o.notice, o.cwd);
     if (f.backend === "none") rows.push({ id: "fence", title: "Fence", state: "down", lines: [`no OS sandbox here: ${f.detail}`] });

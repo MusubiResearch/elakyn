@@ -130,7 +130,7 @@ export class AcpSpool implements Spool {
     while ((i = this.buf.indexOf("\n")) >= 0) { const line = this.buf.slice(0, i).trim(); this.buf = this.buf.slice(i + 1); if (!line) continue;
       let m: any; try { m = JSON.parse(line); } catch { continue; }
       if (m.id !== undefined && !m.method) { const w = this.waiting.get(m.id); if (!w) continue; this.waiting.delete(m.id);
-        m.error ? w.reject(Object.assign(new Error(m.error.message ?? "error"), { data: m.error.data, code: m.error.code })) : w.resolve(m.result); }
+        m.error ? w.reject(Object.assign(new Error(rpcMessage(m.error)), { data: m.error.data, code: m.error.code })) : w.resolve(m.result); }
       else if (m.method === "session/update") this.update(m.params?.update ?? {});
       else if (m.method === "session/request_permission") this.permission(m.id, m.params).catch(() => this.reply(m.id, { outcome: { outcome: "cancelled" } }));
       else if (m.id !== undefined) this.fail(m.id, `elakyn does not offer ${m.method}`); }
@@ -171,4 +171,13 @@ export class AcpSpool implements Spool {
     const optionId = ok ? pick("allow_once") : pick("reject_once");
     this.reply(id, optionId ? { outcome: { outcome: "selected", optionId } } : { outcome: { outcome: "cancelled" } });
   }
+}
+
+/** A JSON-RPC error as one line. A harness's uncaught exception arrives as the bare "Internal error" with the reason in
+ *  data.details (the ACP SDK's shape): keep that reason, so "Hermes needs a 64K context" doesn't read as "Internal error". */
+export function rpcMessage(e: { message?: unknown; data?: unknown }): string {
+  const msg = typeof e?.message === "string" && e.message.trim() ? e.message.trim() : "error", d: any = e?.data;
+  const why = typeof d === "string" ? d : typeof d?.details === "string" ? d.details : typeof d?.message === "string" ? d.message : "";
+  const clean = why.replace(/\s+/g, " ").trim().slice(0, 600);
+  return clean && !msg.includes(clean) ? `${msg}: ${clean}` : msg;
 }

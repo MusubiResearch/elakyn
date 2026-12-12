@@ -15,8 +15,9 @@
 //     the network on (the per-host allowlist on the roadmap will narrow it to the model's host). Your keys, SSH
 //     folder and ~/.elakyn stay hidden; Hermes's own state lives in a folder Kin made for it.
 // Hermes needs a model with at least 64K tokens of context. For Ollama, Kin asks for a 64K window (num_ctx).
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { findHermes } from "../organs/hermes.ts";
 import { AcpSpool, type AcpOptions } from "./acp.ts";
 import { harnessState, installRoot, modeFrom, type SandboxMode } from "../sandbox.ts";
 import { hasSecret, resolveBin } from "../safety.ts";
@@ -32,12 +33,12 @@ const isOllama = (r: Route) => r.provider === "ollama" || /:11434(\/|$)/.test(r.
 const q = (s: string | number) => JSON.stringify(s); // a JSON string is a valid YAML scalar
 
 /** The helper's config.yaml: Kin's model, no key, no shell, side jobs on the same model. */
-export function hermesHelperConfig(r: Route, level: "guarded" | "trusted" | "wild" = "guarded"): string {
+export function hermesHelperConfig(r: Route, level: "guarded" | "trusted" | "wild" = "guarded", ollama = isOllama(r)): string {
   const model = r.model.includes("/") && r.provider !== "env" && r.model.startsWith(r.provider + "/") ? r.model.slice(r.provider.length + 1) : r.model;
   return [
     "# Written by Elakyn for Kin's Hermes helper. Kin rewrites it each time she starts the helper.",
     "model:", "  provider: custom", `  base_url: ${q(r.base.replace(/\/+$/, ""))}`, `  default: ${q(model)}`,
-    ...(isOllama(r) ? [`  context_length: ${HERMES_OLLAMA_CTX}`, `  ollama_num_ctx: ${HERMES_OLLAMA_CTX}`] : []),
+    ...(ollama ? [`  context_length: ${HERMES_OLLAMA_CTX}`, `  ollama_num_ctx: ${HERMES_OLLAMA_CTX}`] : []),
     // guarded and trusted: no shell (a deny rule blocks every command before Hermes's own approval logic).
     // wild: you said yes to Hermes's guards coming off for this job; its own hardline blocklist still holds, and
     // Kin's walls (the arena, the OS sandbox, the diff at the Gate) hold around it.
@@ -53,14 +54,22 @@ export function hermesHelper(o: Omit<AcpOptions, "id" | "command" | "model"> & {
   if (o.route.key && !o.lease) throw new Error("A key reaches Hermes only through Kin's key relay. Give the helper a lease.");
   mkdirSync(o.home, { recursive: true, mode: 0o700 });
   const seen: Route = o.lease ? { provider: o.route.provider, model: o.route.model, base: o.lease.base } : { ...o.route, key: undefined };
-  writeFileSync(join(o.home, "config.yaml"), hermesHelperConfig(seen, o.level), { mode: 0o600 });
+  writeFileSync(join(o.home, "config.yaml"), hermesHelperConfig(seen, o.level, isOllama(o.route)) /* the real address, not the relay's */, { mode: 0o600 });
   const command = o.bin ?? process.env.ELAKYN_HERMES ?? "hermes";
   let readable: string[] = []; try { readable = [installRoot(resolveBin(command, o.cwd))]; } catch {}
+  // Hermes 1.0's launcher finds its packages under <HERMES_HOME>/installs and takes a lock there. The helper's
+  // HERMES_HOME is its own folder, so it gets a link to Hermes's installs, and the fence lets it write only that
+  // install's locks and leases (see organs/hermes.ts findHermes).
+  const extraState: string[] = [];
+  try { const f = findHermes(o.cwd, process.env, command);
+    if (f.state) { symlinkSync(dirname(f.state), join(o.home, "installs"));
+      for (const d of ["locks", "leases"]) { mkdirSync(join(f.state, d), { recursive: true }); extraState.push(join(f.state, d)); }
+      readable.push(...[f.src, dirname(dirname(f.python)), f.state].filter((x): x is string => !!x), ...f.readable); } } catch {}
   // the placeholder only (Hermes's custom provider wants some key); the real one stays with Kin. Nothing in o.env may
   // carry a key either: it is checked here, so a caller can't slip one in.
   for (const [k, v] of Object.entries(o.env ?? {})) if (hasSecret(v) || (o.route.key && v.includes(o.route.key))) throw new Error(`${k} looks like a key; keys reach Hermes only through Kin's key relay`);
   const env: Record<string, string> = { HERMES_HOME: o.home, PYTHONUNBUFFERED: "1", ...(o.lease ? { OPENAI_API_KEY: o.lease.key } : {}), ...o.env };
-  const sandbox = o.sandbox ?? { mode: o.sandboxMode ?? modeFrom(process.env.ELAKYN_SANDBOX), network: true, state: [o.home, ...harnessState("hermes")], readable, unsafe: o.unsafe, checkpoint: o.checkpoint };
+  const sandbox = o.sandbox ?? { mode: o.sandboxMode ?? modeFrom(process.env.ELAKYN_SANDBOX), network: true, state: [o.home, ...harnessState("hermes"), ...extraState], readable, unsafe: o.unsafe, checkpoint: o.checkpoint };
   return new AcpSpool({ ...o, id: "hermes", command, args: ["acp"], env, sandbox });
 }
 
