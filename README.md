@@ -23,9 +23,9 @@ Bring your own model: any OpenAI-compatible or Anthropic API key, or a free or l
 <tr><td><b>One body</b></td><td>Kin routes each tool call by ability: edit, search, shell, web. Hermes Agent (MIT) does the work today, fenced and loop-free, and keeps 4 of its 60 tools, adapts 4 and drops 52. There are no per-agent commands to learn.</td></tr>
 <tr><td><b>Fenced first</b></td><td>Organs run inside bubblewrap (Linux) or Seatbelt (macOS) with no network. Your keys, SSH folder, <code>~/.elakyn</code> and agent auth files are hidden. A new folder asks for trust before any tool starts.</td></tr>
 <tr><td><b>Asked, not assumed</b></td><td>Commands, edits and network use go through Kin's Gate, with the exact command or diff on the card. "Always" is offered only for plain commands, one project at a time.</td></tr>
-<tr><td><b>One memory</b></td><td>Intake is automatic, every note says who wrote it, and contradictions come to you. Dream and Reflect, which tidy it while you're away, are next on the roadmap.</td></tr>
+<tr><td><b>One memory</b></td><td>Intake is automatic, every note says who wrote it, and contradictions come to you. While you're away, Kin tidies it on her own: after a quarter hour idle she tidies, after an hour she Reflects, and after six she Dreams.</td></tr>
 <tr><td><b>A real terminal app</b></td><td>Multiline composer, <code>/</code> and <code>@</code> menus, streaming markdown, folding tool rows, approval cards that show the exact diff, and esc to stop.</td></tr>
-<tr><td><b>Parallel threads</b></td><td>Run threads side by side. Sessions save as you go, and you can resume, fork, rename, search or export them. A dashboard (<code>ctrl+\</code>) shows everything at once: pin, search, and answer approvals right there.</td></tr>
+<tr><td><b>Parallel threads</b></td><td>Run threads side by side. Sessions save as you go, and you can resume, fork, rename, search or export them. The sidebar shows each agent and what it's doing right now, and <code>/agents</code> opens a live read-only view of one. A dashboard (<code>ctrl+\</code>) shows everything at once: pin, search, and answer approvals right there.</td></tr>
 <tr><td><b>Your keys stay yours</b></td><td>Keys stay with Kin, bound to their provider's host. Web search goes through a relay where Kin adds the key, so organs never see it. Keys never appear in argv, chat, the journal or an organ's environment.</td></tr>
 <tr><td><b>Rewind</b></td><td>Kin snapshots the project before each turn. <code>/rewind &lt;n&gt;</code> restores files and conversation to before turn n, and <code>/rewind undo</code> reverses it. It never runs git in your repository.</td></tr>
 <tr><td><b>Signed releases</b></td><td>Every release publishes a minisign-signed <code>SHASUMS256.txt</code>. The installer and <code>elakyn update</code> verify the signature and checksum before installing anything.</td></tr>
@@ -89,6 +89,9 @@ Type `/` for the command menu or `ctrl+p` for everything. The ones you'll reach 
 | `/goal <objective>` | Keep working toward an objective until it's verifiably done (`/goal status`, `pause`, `resume`, `clear`) |
 | `/web [tavily\|searxng <url>\|off]` | How Kin searches the web |
 | `/trust [revoke]` | This folder's trust: see it, be asked again, or forget it |
+| `/agents`, `/agent <name>` | Who's working on what, and a live read-only view of one agent at work |
+| `/accounts` | Each agent's accounts: which one it uses. Switch one or add another; keys go to your keychain |
+| `/mcp` | MCP servers: up or down, their tools, and the route a call takes |
 | `/new <name>`, `/fork`, `/rename`, `/resume`, `/dashboard` | Threads and sessions |
 | `/grants`, `/revoke` | See and take back standing permissions |
 | `/update`, `/quit` | Is there a newer Elakyn; check the journal, then exit |
@@ -98,7 +101,7 @@ Type `/` for the command menu or `ctrl+p` for everything. The ones you'll reach 
 | `ctrl+p` | Palette: commands, threads, models and themes |
 | `ctrl+\` | Dashboard: every thread at once. Pin, search, reply, and answer approvals there |
 | `ctrl+o` | Unfold every tool row and long diff. An open row says which part ran it |
-| `ctrl+r` | Resume a saved session |
+| `ctrl+r` | Resume a saved session: pick one from the list (it doesn't search your history) |
 | `ctrl+b` | Show or hide the sidebar |
 | `@` | Attach a file (`@path#20-45` sends just those lines) |
 | `esc` | Stop Kin mid-reply; what she said so far stays |
@@ -106,6 +109,8 @@ Type `/` for the command menu or `ctrl+p` for everything. The ones you'll reach 
 | `o` `a` `d` | On an approval card: allow once, always, or deny (or `←` `→` and `enter`) |
 
 <p align="center"><img src="docs/img/rewind.png" alt="/rewind listing the turns of a thread" width="49%"> <img src="docs/img/status.png" alt="/status with the Built on section" width="49%"></p>
+
+<p align="center"><img src="docs/img/accounts.png" alt="/accounts: each agent's accounts, the active one marked, keys shown only by their last four characters" width="80%"></p>
 
 Every command, key, environment variable and file is in **[docs/configuration.md](docs/configuration.md)**.
 

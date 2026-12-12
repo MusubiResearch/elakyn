@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=../../docs/img
-for shot in hero:hero home:home dash:dashboard rewind:rewind status:status; do
+for shot in hero:hero home:home dash:dashboard rewind:rewind status:status accounts:accounts; do
   name=${shot%%:*} file=${shot##*:}
   ELAKYN_THEME=ink bun scripts/readme.ts "$name"
   python3 scripts/shot.py "$name" "$out/$file.png"

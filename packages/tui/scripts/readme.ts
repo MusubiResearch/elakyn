@@ -1,6 +1,6 @@
 // The README's stills. Each one drives the real App off-screen (OpenTUI's test renderer) the way src/tui.ts and
 // src/body.ts do, with generic sample content, and saves the cells as JSON; scripts/shot.py turns them into PNGs.
-//   bun scripts/readme.ts <hero|home|dash|rewind|status>   ->  scripts/shot-<name>.json
+//   bun scripts/readme.ts <hero|home|dash|rewind|status|accounts>   ->  scripts/shot-<name>.json
 //   scripts/readme-shots.sh                                 ->  all of them, rendered into docs/img/
 // What each still uses, so it stays true to the app:
 //   hero    say / tool rows (labels and summaries as body.ts's toolLabel/toolSummary make them) / ask() with a diff,
@@ -8,6 +8,7 @@
 //   home    home() with the version tui.ts passes (SHORT from src/version.ts)
 //   dash    openDash() over threads that need you, work, finished and idle
 //   rewind  the note tui.ts's /rewind prints with no argument (same wording, same `ago` from kin)
+//   accounts openAccounts() over the agents kin knows (KNOWN_AGENTS: the same System default and route lines)
 //   status  statusCard() with rows from kin's real abilities() (a stubbed registry and brain stand in for live
 //           organs) and a "Built on" section written the way credits.ts's builtOn() writes it
 import { createTestRenderer } from "@opentui/core/testing";
@@ -17,13 +18,14 @@ import { SHORT } from "../src/version.ts";
 import { abilities } from "../../kin/src/status.ts";
 import { elakynInfo } from "../../kin/src/credits.ts";
 import { ago } from "../../kin/src/sessions.ts";
+import { KNOWN_AGENTS } from "../../kin/src/auth/agents.ts";
 
 const which = process.argv[2] ?? "hero", wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 // a generic home and project, so no real name or path shows (the dashboard prints the working folder)
 const HOME = "/tmp/elakyn-shots/home/you", PROJECT = `${HOME}/code/acme-api`;
 mkdirSync(PROJECT, { recursive: true }); process.env.HOME = HOME; process.chdir(PROJECT);
 
-const size: Record<string, [number, number]> = { hero: [120, 43], home: [110, 30], dash: [110, 30], rewind: [110, 28], status: [136, 36] };
+const size: Record<string, [number, number]> = { hero: [120, 43], home: [110, 30], dash: [110, 30], rewind: [110, 28], status: [136, 36], accounts: [136, 30] };
 const [W, H] = size[which] ?? [120, 40];
 const t = await createTestRenderer({ width: W, height: H });
 const gates: (() => void)[] = [];
@@ -33,6 +35,8 @@ const app: App = new App(t.renderer, { files: () => [], onSubmit: (s, th) => {
   return new Promise<void>(res => gates.push(() => { r.done(); app.busy(undefined, th); res(); })); } });
 app.setStatus({ model: "anthropic/claude-sonnet-4-5", memory: 128, grants: 3 });
 app.setAbilities([{ name: "edit files", state: "ok" }, { name: "search", state: "ok" }, { name: "run commands", state: "ok" }, { name: "web search", state: "idle" }]);
+// the sidebar's agents, as tui.ts's setAgents(body.agents()) lists them: both up and fenced (sample values)
+app.setAgents([{ id: "hermes", name: "Hermes Agent", state: "up", fence: "bwrap" }, { id: "opencode", name: "OpenCode", state: "up", fence: "bwrap" }]);
 const cells = async () => { await t.flush(); const f = t.captureSpans();
   return { cols: f.cols, rows: f.rows, lines: f.lines.map(l => l.spans.map(s => ({ t: s.text, fg: [s.fg.r, s.fg.g, s.fg.b], bg: [s.bg.r, s.bg.g, s.bg.b], b: (s.attributes & 1) ? 1 : 0 }))) }; };
 
@@ -48,12 +52,14 @@ if (which === "hero") {
   app.setTitle("main", "Our tests moved to vitest");
   app.say("you", said);
   app.say("kin", "I'll check how the tests run now, then fix the instructions.").done();
+  const a1 = app.agentStep("opencode", { label: "search jest", tool: "search" }); a1.done(true, "2 matches", "fenced (bwrap)", 200);
   const s1 = app.tool("search", "jest"); s1.output("AGENTS.md:14: Run `npx jest` before you commit.\npackage.json:9: \"test\": \"vitest run\""); s1.via("via OpenCode, fenced (bwrap), 0.2s · journal #311"); s1.done(true, "2 matches");
+  const a2 = app.agentStep("hermes", { label: "read package.json", tool: "read_file" }); a2.done(true, "", "fenced (bwrap)", 100);
   const s2 = app.tool("read", "package.json"); s2.output(Array.from({ length: 38 }, (_, i) => `line ${i + 1}`).join("\n")); s2.via("via Hermes Agent, fenced (bwrap), 0.1s · journal #312"); s2.done(true, "");
   // running a command asks first; this one was allowed once, so its card has settled to a line
   // (a row appears when the call starts, then the Gate asks under it: body.ts's onTool runs before the call)
-  const s3 = app.tool("run", "npm test");
-  const ok = app.ask("run npm test", "I'd like to run npm test. It runs a command, fenced by the workspace sandbox."); await wait(20); (app as any).answer("once"); await ok; s3.output("✓ src/http/client.test.ts (12 tests)\n✓ src/http/retry.test.ts (9 tests)\n✓ src/routes/users.test.ts (21 tests)\n\nTest Files  3 passed (3)\n     Tests  42 passed (42)"); s3.via("via Hermes Agent, fenced (bwrap), 3.8s · journal #315"); s3.done(true, "exit 0");
+  const s3 = app.tool("run", "npm test"); const a3 = app.agentStep("hermes", { label: "run npm test", tool: "terminal" });
+  const ok = app.ask("run npm test", "I'd like to run npm test. It runs a command, fenced by the workspace sandbox."); await wait(20); (app as any).answer("once"); await ok; s3.output("✓ src/http/client.test.ts (12 tests)\n✓ src/http/retry.test.ts (9 tests)\n✓ src/routes/users.test.ts (21 tests)\n\nTest Files  3 passed (3)\n     Tests  42 passed (42)"); s3.via("via Hermes Agent, fenced (bwrap), 3.8s · journal #315"); s3.done(true, "exit 0"); a3.done(true, "exit 0", "fenced (bwrap)", 3800);
   app.say("kin", "All **42** tests pass under vitest. `AGENTS.md` still tells agents to run `npx jest`, so here's the fix.").done();
   app.tool("edit", "AGENTS.md"); app.busy("edit AGENTS.md");
   const before = "## Before you commit\n\nRun `npx jest` before you commit.\nKeep the coverage above 80%.\nNever edit generated files in src/gen/.";
@@ -99,6 +105,8 @@ if (which === "status") {
   app.setTitle("main", "Retry flaky uploads");
   // after /status the sidebar reads body.summary(): web search is on (Tavily) in this sample, so its dot is ok
   app.setAbilities([{ name: "edit files", state: "ok" }, { name: "search", state: "ok" }, { name: "run commands", state: "ok" }, { name: "web search", state: "ok" }]);
+  // both agents have worked this launch, so their dots are the green "idle" ● (as after a few turns)
+  for (const id of ["hermes", "opencode"]) app.agentStep(id, { label: "search retry", tool: "search" }).done(true, "", "fenced (bwrap)", 150);
   app.say("you", "/status");
   // kin's own abilities(), fed a brain that answers and a registry whose parts are up and fenced
   const registry: any = { route: (c: string) => ["edit", "search", "shell", "web"].includes(c) ? [{ id: "hermes" }] : [],
@@ -116,6 +124,17 @@ if (which === "status") {
     { title: "ELAKYN", state: "ok" as const, lines: [`${e.version ?? "?"} · ${e.license ?? "licence not found"} · credits: NOTICE`, "https://github.com/MusubiResearch/elakyn/blob/main/NOTICE"] }];
   app.statusCard("What I can do", rows, { parts, footer: ["/status details lists the tools behind each ability."] });
   await wait(500);
+}
+
+if (which === "accounts") {
+  app.setTitle("main", "Retry flaky uploads");
+  app.say("you", "/accounts");
+  const named: Record<string, { name: string; provider: string; hint: string; host: string }[]> = {
+    kin: [{ name: "work", provider: "Anthropic", hint: "…7Qf2", host: "api.anthropic.com" }],
+    hermes: [{ name: "openrouter", provider: "OpenRouter", hint: "…a91c", host: "openrouter.ai" }], opencode: [] };
+  app.setAccounts({ store: "your system keychain", agents: KNOWN_AGENTS.map(a => ({ id: a.id, name: a.name, system: a.system, route: a.route,
+    active: a.id === "hermes" ? "openrouter" : "system", accounts: named[a.id] ?? [] })) });
+  app.openAccounts(); await wait(500);
 }
 
 for (let i = 0; i < 3; i++) { (app as any).frame = 6; await t.flush(); }
