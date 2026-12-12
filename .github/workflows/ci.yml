@@ -25,6 +25,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y bubblewrap && (sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true)
       - run: npm test
         working-directory: packages/kin
+        env: { ELAKYN_REQUIRE_SANDBOX: bwrap }
   tui:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -44,7 +45,9 @@ jobs:
       # the runner's own Rust; no third-party action
       - run: cargo test
         working-directory: crates/elakyn-core
-  # Seatbelt on a real Mac: the fence and sandbox tests run their escape checks under sandbox-exec
+  # Seatbelt on a real Mac. ELAKYN_REQUIRE_SANDBOX makes a missing Seatbelt fail instead of skip. Covers: the escape
+  # checks under sandbox-exec, Kin's home hidden while a helper's scratch copy and HERMES_HOME inside it stay reachable,
+  # and a no-network helper reaching its model only through the checkpoint's bridge.
   kin-macos:
     runs-on: macos-15
     timeout-minutes: 10
@@ -53,5 +56,11 @@ jobs:
         with: { ref: "${{ inputs.ref || github.sha }}", persist-credentials: false }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
-      - run: node --experimental-strip-types test/sandbox.ts && node --experimental-strip-types test/fence.ts && node --experimental-strip-types --no-warnings test/leftovers.ts
+      - run: |
+          node --experimental-strip-types test/sandbox.ts
+          node --experimental-strip-types test/fence.ts
+          node --experimental-strip-types --no-warnings test/checkpoint.ts
+          node --experimental-strip-types --no-warnings test/live-checkpoint-fence.ts
+          node --experimental-strip-types --no-warnings test/leftovers.ts
         working-directory: packages/kin
+        env: { ELAKYN_REQUIRE_SANDBOX: seatbelt }
