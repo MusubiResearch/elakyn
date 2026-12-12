@@ -5,7 +5,7 @@
 <p align="center">
   <a href="docs/architecture.md"><img src="https://img.shields.io/badge/Docs-architecture%20%C2%B7%20config%20%C2%B7%20security-D8432F?style=for-the-badge" alt="Docs"></a>
   <a href="https://github.com/MusubiResearch/elakyn/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/MusubiResearch/elakyn/ci.yml?style=for-the-badge&label=CI" alt="CI"></a>
-  <a href="https://github.com/MusubiResearch/elakyn/releases"><img src="https://img.shields.io/badge/Release-v0.12.3-ECE9E3?style=for-the-badge" alt="Release"></a>
+  <a href="https://github.com/MusubiResearch/elakyn/releases"><img src="https://img.shields.io/badge/Release-v0.13.0-ECE9E3?style=for-the-badge" alt="Release"></a>
   <a href="https://musubiresearch.com"><img src="https://img.shields.io/badge/Built%20by-Musubi%20Research-10132B?style=for-the-badge" alt="Built by Musubi Research"></a>
 </p>
 
@@ -17,7 +17,7 @@ Bring your own model: any OpenAI-compatible or Anthropic API key, or a free or l
 
 <p align="center"><img src="docs/img/hero.png" alt="Kin in the Elakyn terminal: tool rows, a settled approval, and an approval card showing the exact diff" width="100%"></p>
 
-> **Status: v0.12.3 (pre-1.0).** Kin drives sandboxed Hermes, OpenCode and MCP organs end to end. Interfaces may change between minor releases; see the [CHANGELOG](CHANGELOG.md).
+> **Status: v0.13.0 (pre-1.0).** Kin drives sandboxed Hermes, OpenCode and MCP organs end to end. Interfaces may change between minor releases; see the [CHANGELOG](CHANGELOG.md).
 
 <table>
 <tr><td><b>One body</b></td><td>Kin routes each tool call by ability: edit, search, shell, web. Hermes Agent (MIT) does the work today, fenced and loop-free, and keeps 4 of its 60 tools, adapts 4 and drops 52. There are no per-agent commands to learn.</td></tr>

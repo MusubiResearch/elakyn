@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.13.0 (2026-12-12)
+
 - **Agents at a glance.** The sidebar has an **agents** section: Hermes Agent and OpenCode (and the Hermes helpers behind a hand-off), each with one short line on what it's doing right now (`run npm test`, with its thread when that fits), or idle, down or not installed. Click one twice (or double-click), or use `/agents` or `/agent <name>`, to watch it work in its own view: every step this launch with its thread, time, fence, journal number and cleaned output. The view is read-only; Kin still holds the keys and every permission goes through her Gate. `esc` goes back. The dashboard names the agent running a working thread's step.
 - **`/mcp`.** A read-only popup (also ctrl+p → MCP servers) of every MCP server in `~/.elakyn/mcp.json`: up, down (with the fix) or not started, its tools, `calling <tool>` while one runs, and the route a call takes (`via Kin · fenced (bwrap) · no network · through the Gate`). It never shows a server's arguments or env.
 - **Accounts for every agent.** Each agent Kin works with (her own brain, Hermes Agent, OpenCode, and agents added with `elakyn spool add`) can keep several accounts, each an API key for one provider, plus System default, which is the agent's own login. Switch with `/accounts` (enter) or `elakyn accounts use <agent> <account|system>`. The agent's next request uses the new account, and nothing restarts. Add one with `elakyn accounts add <agent> [provider]` (the key is typed hidden) or `a` in `/accounts`. `elakyn spool add` offers to add one after it installs an agent. Keys are only shown as their last four characters with the host they're bound to, and the sidebar shows an agent's active account when it fits. After Orca's "AI Provider Accounts".
