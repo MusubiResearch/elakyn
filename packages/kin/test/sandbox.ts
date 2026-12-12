@@ -19,6 +19,9 @@ assert.match(wrap("/bin/sh", [], { mode: "workspace", workspace: "/" }, "none").
   assert.ok(!prof.includes('/tmp/a")'), "paths never appear in the profile text"); assert.ok(prof.includes("(deny file-write*)") && /deny file-read\* file-write\*/.test(prof));
   assert.ok(w.args.some(a => a.startsWith("P") && a.includes('/tmp/a")'))); }
 { const w = wrap("/bin/sh", [], { mode: "workspace", workspace: "/tmp", network: false }, "seatbelt"); assert.ok(w.args[w.args.indexOf("-p") + 1].includes("(deny network*)")); }
+// the checkpoint bridge's port, and only that port, on Seatbelt's shared loopback
+{ const prof = (l?: number) => { const w = wrap("/bin/sh", [], { mode: "workspace", workspace: "/tmp", network: false, loopback: l }, "seatbelt"); return w.args[w.args.indexOf("-p") + 1]; };
+  assert.match(prof(18118), /\(allow network-outbound \(remote ip "localhost:18118"\)\)/); assert.doesNotMatch(prof(), /localhost/); assert.doesNotMatch(prof(70000), /localhost/); }
 
 const d = detect(true); console.log("sandbox backend:", d.backend, "-", d.detail);
 if (d.backend === "none") { // CI's Linux and macOS jobs set ELAKYN_REQUIRE_SANDBOX so a missing fence fails instead of skipping

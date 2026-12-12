@@ -23,7 +23,7 @@ const direct=()=>new Promise(r=>{const s=net.connect(${port},"127.0.0.1",()=>{s.
 const out=()=>new Promise(r=>{const s=net.connect(443,"1.1.1.1",()=>{s.destroy();r("internet: connected")});s.on("error",e=>r("internet: "+e.code));setTimeout(()=>{s.destroy();r("internet: timeout")},3000)});
 (async()=>{console.log(await g("http://127.0.0.1:${port}/v1"));console.log(await g("http://pastebin.com/raw/x"));console.log(await direct());console.log(await out())})();`;
 const w = wrap(process.execPath, ["--experimental-strip-types", "--no-warnings", bridge, j.socket, "18120", "--", process.execPath, "-e", child],
-  { mode: "workspace", workspace: ws, network: false, state: [dirname(j.socket)], readable: [dirname(bridge), dirname(process.execPath)] });
+  { mode: "workspace", workspace: ws, network: false, loopback: 18120, state: [dirname(j.socket)], readable: [dirname(bridge), dirname(process.execPath)] });
 assert.equal(w.backend, backend);
 const text = await new Promise<string>(res => { const p = spawn(w.bin, w.args, { cwd: ws, env: { PATH: process.env.PATH!, ...w.env } }); let t = ""; p.stdout.on("data", d => t += d); p.stderr.on("data", d => t += d); p.on("exit", () => res(t)); });
 console.log(text.trim());

@@ -57,7 +57,7 @@ export class McpOrgan implements Organ {
         onFlag: s => this.o.core.journal("organ.flag", { organ: this.id, host: s.host, flag: s.flag, why: s.why, allowed: s.allow }) }); }
     const pipe = this.cp ? pipeCommand("bridge", BRIDGE, [this.cp.socket, "18119", "--", bin, ...(this.cfg.args ?? [])]) : undefined;
     const [runBin, runArgs] = pipe ? [pipe.bin, pipe.args] : [bin, this.cfg.args ?? []];
-    const f = this.fence = wrap(runBin, runArgs, { mode, workspace: cwd, network: false, state: [state, ...(this.cp ? [dirname(this.cp.socket)] : [])],
+    const f = this.fence = wrap(runBin, runArgs, { mode, workspace: cwd, network: false, loopback: this.cp ? 18119 : undefined, state: [state, ...(this.cp ? [dirname(this.cp.socket)] : [])],
       readable: [...readable, ...(pipe?.readable ?? [])] });
     this.o.core.journal("organ.sandbox", { organ: this.id, backend: f.backend, mode: f.mode, network: profile ? `checkpoint (${profile})` : false, note: f.note });
     this.exited = undefined;
