@@ -13,7 +13,7 @@ You talk to one character. She keeps one memory, one journal, one set of permiss
 ## Where things stand
 
 - **Current release: v0.13.0** (2026-12-12). The agents sidebar, `/mcp`, accounts for every agent, and more. See the changelog.
-- **In review: [PR #22](https://github.com/MusubiResearch/elakyn/pull/22)**, not released yet:
+- **Merged on main, not released yet: [PR #22](https://github.com/MusubiResearch/elakyn/pull/22)**:
   - Setup's tool check is saved per model and base URL, so a small local model can qualify for a helper again. Pointing at another model or URL voids the old result.
   - Kin asks Ollama for the context size it really loaded (`num_ctx`) and tells Hermes that number. A model under Hermes's 64K floor isn't given to Hermes, and `/status` says how to fix it.
   - Each helper gets its own loopback port for its checkpoint bridge, so two helpers can run at once on macOS.

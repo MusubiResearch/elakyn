@@ -115,7 +115,7 @@ What the last live runs showed (Hermes Agent 1.0.2, Linux, bubblewrap, CPU-only 
 ## Where things stand
 
 - **Released:** v0.13.0 (2026-12-12).
-- **In review:** [PR #22](https://github.com/MusubiResearch/elakyn/pull/22): the tool check saved per model and URL, Ollama's real context size passed to Hermes with a 64K floor, and a loopback port per helper.
+- **Merged, not released yet:** [PR #22](https://github.com/MusubiResearch/elakyn/pull/22): the tool check saved per model and URL, Ollama's real context size passed to Hermes with a 64K floor, and a loopback port per helper.
 - **Next:** phase 1 of the [roadmap](roadmap.md) (one mind), with phase 2 (small-model reliability) close behind, since small local models are the default free path.
 - **Open decision:** whether to block Hermes when Ollama doesn't report a context size. See [decision 0005](decisions/0005-hermes-unknown-context.md).
 - **Rough edges:** [known-issues.md](known-issues.md).
