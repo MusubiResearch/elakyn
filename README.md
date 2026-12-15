@@ -124,7 +124,10 @@ Every command, key, environment variable and file is in **[docs/configuration.md
 | [Configuration](docs/configuration.md) | Slash commands, dashboard keys, the CLI, environment variables, the files in `~/.elakyn` |
 | [Architecture](docs/architecture.md) | Kin, her organs and the Gate: the parts, what happens in a turn, the principles |
 | [Security model](docs/security-model.md) | The layers of the fence, what isn't done yet, helper levels and wild mode |
-| [Roadmap](docs/roadmap.md) | What's now, what's next, and what's already here |
+| [Roadmap](docs/roadmap.md) | The plan: phases P1–P4 with sizes and what "done" means, and the prior art |
+| [Picking up the work](docs/handoff.md) | Architecture map, the rules that must not break, live testing with Ollama, how to claim an item |
+| [Known issues](docs/known-issues.md) | Rough edges we know about, and which roadmap item fixes each |
+| [Decisions](docs/decisions/README.md) | Short records of design decisions, and the ones still open |
 | [Releasing](docs/releasing.md) | How a signed release is cut (maintainers) |
 | [Hermes organ audit](docs/research/organ-audit-hermes.md) | All 60 of Hermes Agent's tools, sorted into keep, adapt or drop, with the reasons |
 | [How installers work](docs/research-installers.md) | What we learned from the Hermes Agent, OpenCode and Grok Build installers |
@@ -143,7 +146,9 @@ Every coding agent ships its own permissions, its own memory and its own habits.
 | `packages/tui` | The terminal app on [OpenTUI](https://github.com/anomalyco/opentui) |
 | `crates/elakyn-core` | The Rust skeleton: journal, effect broker, memory intake. The napi-rs bridge is planned |
 
-## Contributing
+## Roadmap & contributing
+
+The plan is public. [docs/roadmap.md](docs/roadmap.md) lists what's left, phase by phase, with an effort size and a "done when" line for each item. [docs/handoff.md](docs/handoff.md) explains how to pick up the work, [docs/known-issues.md](docs/known-issues.md) lists what's rough today, and [docs/decisions/](docs/decisions/README.md) records why things are the way they are. To take an item, open an issue with the **Roadmap item** template.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Coding agents working on this repo should read [AGENTS.md](AGENTS.md) first.
 

@@ -1,5 +1,7 @@
 # Notes for coding agents working on this repo
 
+Read `docs/handoff.md` for the architecture map and the invariants, and `docs/known-issues.md` before chasing a bug.
+
 ## Layout
 - `packages/kin`: Kin's core (TypeScript, Node 22, no runtime deps). Tests: `npm --prefix packages/kin test`.
 - `packages/tui`: the terminal app (Bun 1.3+, OpenTUI). Tests: `cd packages/tui && bun test`.
