@@ -45,7 +45,6 @@ Only Kin holds keys, for her own brain and for every agent's accounts (`elakyn a
 
 ## Not done yet
 
-- The hosted installer at `elakyn.musubiresearch.com/install.sh` is an older copy without the signature check, and nothing deploys it yet. The installer in this repo (and on GitHub) does check it. See [known issues](known-issues.md#platforms-and-release).
 - Only `SHASUMS256.txt` is signed. The binaries aren't code-signed or notarized for macOS; they're trusted through the signed checksums.
 - A Landlock fallback for Linux without bubblewrap
 - A per-host network allowlist, so a spool reaches only its model provider

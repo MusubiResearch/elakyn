@@ -24,5 +24,4 @@ Rough edges we know about, as of v0.13.0 plus [PR #22](https://github.com/Musubi
 ## Platforms and release
 
 - **Seatbelt is tested only in CI.** The macOS sandbox tests (escape, scratch folders, the live checkpoint) run on CI's macOS runners on every change. Nobody has run Elakyn by hand on a Mac yet.
-- **The hosted installer lags `main`.** `https://elakyn.musubiresearch.com/install.sh` is an older copy of `scripts/install.sh` without the signature check, and there's no workflow that deploys it yet. The installer in this repo verifies the signature; the hosted copy needs updating and a deploy step.
 - **One release-flow test is flaky.** `the admit check refuses bad claims` in `packages/tui/test/release-flow.test.ts` has failed once locally and passed on rerun and in CI. Cause not found yet.

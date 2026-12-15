@@ -59,3 +59,10 @@ Then put the second line of `elakyn-release.pub` in `SIGN_PUBKEY` and the next v
 signs every release and checks the signature against `install.sh`'s key before uploading; if the secret is missing it
 fails, since every installer would refuse an unsigned release. Until `SIGN_PUBKEY` is set, releases go out unsigned and
 the installer checks checksums only, as before.
+
+## The hosted installer
+
+`https://elakyn.musubiresearch.com/install.sh` is served by a Cloudflare Worker. It fetches `scripts/install.sh` from
+the tag of the latest GitHub release (cached for 5 minutes), so publishing a release updates it, with nothing to deploy.
+The `X-Elakyn-Installer` response header names the tag it served. If GitHub can't be reached, the Worker falls back to
+a copy embedded at its last deploy (`X-Elakyn-Installer: embedded`).
