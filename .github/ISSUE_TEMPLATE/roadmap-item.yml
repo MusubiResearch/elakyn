@@ -1,0 +1,27 @@
+name: Roadmap item
+description: Claim or propose work on an item from docs/roadmap.md
+title: "[P?.?] "
+labels: [roadmap]
+body:
+  - type: markdown
+    attributes: { value: "Check docs/roadmap.md and search the issues for the item's ID first. For M and L items, wait until a maintainer agrees on the shape before building." }
+  - type: input
+    id: item
+    attributes: { label: Roadmap item, description: "ID and name, e.g. P2.1 Recover tool calls printed as text. Write \"new\" to propose an item." }
+    validations: { required: true }
+  - type: textarea
+    id: plan
+    attributes: { label: How you plan to do it, description: "The modules you'll touch and the approach." }
+    validations: { required: true }
+  - type: textarea
+    id: test
+    attributes: { label: How you'll show it's done, description: "Tests, and how you'll meet the item's \"done when\" line." }
+    validations: { required: true }
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Ground rules
+      options:
+        - label: I've read docs/handoff.md, including the key invariants.
+          required: true
+        - label: If this touches the Gate, sandbox, keys or folder trust, I'll add a test for the attack it handles.

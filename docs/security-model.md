@@ -19,7 +19,7 @@ Elakyn runs other agents on your computer. Assume any spool, model or repository
 5. **Keys.** Keys go into the system keychain through a hidden field. They never go in argv, chat, the journal, memory or a spool's environment. They're bound to their provider's host and redacted from anything written down. How a key reaches an agent is under [How keys reach agents](#how-keys-reach-agents).
 6. **Output.** Terminal escape sequences from models and tools are stripped before they reach your screen.
 7. **Journal.** Every effect is written to a hash-chained journal you can verify. A refused spool start is journaled too.
-8. **Install.** The installer checks every download against `SHASUMS256.txt` and refuses on a mismatch. It runs the new binary before switching to it, and it never installs bubblewrap or an agent without asking.
+8. **Install.** Every release's `SHASUMS256.txt` is signed with minisign (`SHASUMS256.txt.minisig`, since v0.12.2). `scripts/install.sh` pins the release key, checks that signature (with minisign, OpenSSL 3, or during `elakyn update` the Elakyn already installed) and only then checks the download against its SHA-256, refusing on any mismatch or a missing signature. If nothing on the machine can check the signature, it says so and checks only the SHA-256; `ELAKYN_REQUIRE_SIGNATURE=1` makes that a refusal. It runs the new binary before switching to it, and it never installs bubblewrap or an agent without asking. Details: [install.md](install.md), [releasing.md](releasing.md#signing).
 
 ## How keys reach agents
 
@@ -45,12 +45,11 @@ Only Kin holds keys, for her own brain and for every agent's accounts (`elakyn a
 
 ## Not done yet
 
-- Signed checksums (minisign) for releases
+- Only `SHASUMS256.txt` is signed. The binaries aren't code-signed or notarized for macOS; they're trusted through the signed checksums.
 - A Landlock fallback for Linux without bubblewrap
 - A per-host network allowlist, so a spool reaches only its model provider
 - Windows (AppContainer)
-- Seatbelt tested on real Macs
-- Signed releases
+- Seatbelt tested on real Macs (it runs in CI only)
 
 Found a hole? See [SECURITY.md](../SECURITY.md).
 
