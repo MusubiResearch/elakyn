@@ -2,7 +2,7 @@
 // Kin is underneath (one assistant driving open-source agents' tools), with each one's install state.
 // Re-runnable (it shows what's already set and Enter keeps it), and Esc at any question skips the rest.
 // Without a terminal (or with --non-interactive) it asks nothing: it saves --name if given and reports the rest.
-import { Accounts, brainFor, checkToolUse, describeToolCheck, defaultHome, defaultKeyring, detectSandbox, escapeTest, fenceFix, findHermesPython, modeFrom, type SandboxMode } from "../../../kin/src/index.ts";
+import { Accounts, brainFor, checkToolUse, describeToolCheck, keepToolCheck, defaultHome, defaultKeyring, detectSandbox, escapeTest, fenceFix, findHermesPython, modeFrom, type SandboxMode } from "../../../kin/src/index.ts";
 import { VERSION } from "../version.ts";
 import { AGENTS, findAgents } from "./agents.ts";
 import { loginProvider } from "./auth.ts";
@@ -132,8 +132,10 @@ async function pickModel(a: Accounts, io: IO, id: string, def?: string): Promise
   // hosts probeLocal already asks; a hosted model is never called from setup.
   if (a.provider(id)?.local && process.env.ELAKYN_NO_TOOLCHECK !== "1") {
     console.log(`  ${c.dim("checking that it can really use tools (one short private question)…")}`);
-    const r = await checkToolUse(brainFor(a.route(m)), { signal: AbortSignal.timeout(120_000) });
+    const route = a.route(m), r = await checkToolUse(brainFor(route), { signal: AbortSignal.timeout(120_000) });
     console.log(`  ${r.ok ? mark.ok() : mark.warn()} ${describeToolCheck(m, r)}`);
+    // kept where hand_off reads it: without this a small local model never qualified, and every hand-off stayed with Kin
+    await keepToolCheck(a.home, m, route, r, { local: true }).catch(() => {});
   }
   return m;
 }

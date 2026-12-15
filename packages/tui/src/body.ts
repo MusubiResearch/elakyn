@@ -60,7 +60,7 @@ export const agentName = (id: string) => id === "helpers" ? "Hermes helpers" : n
  *  why is the raw reason (it may name an organ, so it is for the journal and the details view); plain is what the user
  *  hears in chat, with no organ named. */
 export class Body {
-  registry?: OrganRegistry; why?: string; private hands?: HelpersOrgan;
+  registry?: OrganRegistry; why?: string; hands?: HelpersOrgan;
   /** Every step an organ starts and ends (the registry's watch events), for the sidebar's agents and the agent view. */
   onStep?: (e: OrganStep) => void;
   /** Agents looked for at start and not found here (not installed), with why. */
@@ -219,7 +219,7 @@ export async function showStatus(o: { app: App; thread: string; body: Body; loop
       brain: () => o.loop.brain(), allow: async url => o.gate.allowedOnceThisLaunch({ t: "network", url }) || o.gate.check({ t: "network", url }),
       registry: body.registry, why, sandbox: { mode: o.sandbox, unsafe: o.unsafe },
       web: { choice, keySaved: choice?.provider === "tavily" && !!o.keyring?.get(webKeyId("tavily")) },
-      memory: o.core, trust: o.gate.folder(body.cwd), where: "app" });
+      memory: o.core, trust: o.gate.folder(body.cwd), where: "app", hermes: !!body.hands });
     const parts = await builtOn({ cwd: body.cwd, registry: body.registry, why, plainWhy: r => plainWhy(r) });
     o.core.journal("status.checked", { rows: rows.map(r => ({ id: r.id, status: r.status })), parts: parts.map(p => ({ id: p.id, state: p.state })) });
     app.statusCard("What I can do", rows, { details: o.details, parts,

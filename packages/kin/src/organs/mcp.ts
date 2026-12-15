@@ -15,7 +15,7 @@ import type { Organ, OrganHealth, OrganTool, ToolOutput } from "./organ.ts";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openCheckpoint, type NetProfile, type Sighting } from "../checkpoint.ts";
-import { pipeCommand } from "./pipes.ts";
+import { freeLoopbackPort, pipeCommand } from "./pipes.ts";
 const BRIDGE = fileURLToPath(new URL("../bridge.ts", import.meta.url));
 
 /** network: false (default, none); a profile name; or true, which means "open". Any network goes through Kin's
@@ -37,7 +37,8 @@ export class McpOrgan implements Organ {
   private p?: ChildProcessWithoutNullStreams; private buf = ""; private seq = 0; private waiting = new Map<number, Pending>();
   private defs: { name: string; description: string; inputSchema: Record<string, unknown> }[] = []; private fenced = false; private exited?: string;
   readonly server: string; private cfg: McpServerConfig; private o: { cwd: string; core: CoreBridge; sandbox?: { mode?: SandboxMode; unsafe?: boolean }; timeoutMs?: number; home?: string };
-  private cp?: Awaited<ReturnType<typeof openCheckpoint>>;
+  private cp?: Awaited<ReturnType<typeof openCheckpoint>>; private portLease?: { release(): void };
+  /** The loopback port this server's checkpoint bridge listens on (its own, picked when it starts). */ bridgePort?: number;
   /** What the checkpoint stopped or flagged for this server since it started (red and amber sightings). */
   get flags(): Sighting[] { return this.cp?.watcher.sightings.filter(s => s.flag) ?? []; }
   constructor(server: string, cfg: McpServerConfig, o: McpOrgan["o"]) {
@@ -55,16 +56,18 @@ export class McpOrgan implements Organ {
     if (profile) { const allow = (this.cfg.allow ?? []).filter(h => /^[a-z0-9.-]{1,253}$/i.test(h));
       this.cp = await openCheckpoint({ home: this.o.home ?? state, job: `mcp-${this.server}`, profile, model: profile === "locked" ? allow : [], allow,
         onFlag: s => this.o.core.journal("organ.flag", { organ: this.id, host: s.host, flag: s.flag, why: s.why, allowed: s.allow }) }); }
-    const pipe = this.cp ? pipeCommand("bridge", BRIDGE, [this.cp.socket, "18119", "--", bin, ...(this.cfg.args ?? [])]) : undefined;
+    // its own loopback port, picked by the OS: two servers (or a server and a helper) never clash on macOS's shared loopback
+    this.portLease?.release(); this.portLease = this.cp ? await freeLoopbackPort() : undefined; const port = this.portLease?.port; this.bridgePort = port;
+    const pipe = this.cp ? pipeCommand("bridge", BRIDGE, [this.cp.socket, String(port), "--", bin, ...(this.cfg.args ?? [])]) : undefined;
     const [runBin, runArgs] = pipe ? [pipe.bin, pipe.args] : [bin, this.cfg.args ?? []];
-    const f = this.fence = wrap(runBin, runArgs, { mode, workspace: cwd, network: false, loopback: this.cp ? 18119 : undefined, state: [state, ...(this.cp ? [dirname(this.cp.socket)] : [])],
+    const f = this.fence = wrap(runBin, runArgs, { mode, workspace: cwd, network: false, loopback: port, state: [state, ...(this.cp ? [dirname(this.cp.socket)] : [])],
       readable: [...readable, ...(pipe?.readable ?? [])] });
     this.o.core.journal("organ.sandbox", { organ: this.id, backend: f.backend, mode: f.mode, network: profile ? `checkpoint (${profile})` : false, note: f.note });
     this.exited = undefined;
     this.p = spawn(f.bin, f.args, { cwd, env: minimalEnv({ HOME: state, ...(this.cfg.env ?? {}), ...f.env }), stdio: ["pipe", "pipe", "pipe"] });
     this.p.stdout.setEncoding("utf8"); this.p.stdout.on("data", (s: string) => this.read(s)); this.p.stderr.on("data", () => {});
     this.p.stdin.on("error", () => {});
-    this.p.on("exit", code => { this.exited = `stopped (exit ${code})`; for (const w of this.waiting.values()) { clearTimeout(w.timer); w.reject(new Error(`${this.server} ${this.exited}`)); } this.waiting.clear(); this.p = undefined; });
+    this.p.on("exit", code => { this.exited = `stopped (exit ${code})`; this.portLease?.release(); this.portLease = undefined; for (const w of this.waiting.values()) { clearTimeout(w.timer); w.reject(new Error(`${this.server} ${this.exited}`)); } this.waiting.clear(); this.p = undefined; });
     const init = await this.rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "elakyn-kin", version: "1" } }, 30_000);
     this.version = String(init?.serverInfo?.version ?? "?"); this.send({ jsonrpc: "2.0", method: "notifications/initialized" });
     const list = await this.rpc("tools/list", {}); const allow = this.cfg.tools;

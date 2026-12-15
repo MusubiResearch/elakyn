@@ -13,6 +13,8 @@ import type { Capability } from "./organs/organ.ts";
 import type { OrganRegistry } from "./organs/registry.ts";
 import { WEB_PROVIDERS, type WebChoice } from "./organs/web.ts";
 import { detect, type Backend, type SandboxMode } from "./sandbox.ts";
+import { isOllama, ollamaContext, ollamaContextFix } from "./ollama.ts";
+import { HELPER_NEEDS } from "./route.ts";
 
 export type Level = "ok" | "warn" | "down";
 export type AbilityId = "brain" | "edit" | "search" | "shell" | "web" | "fence" | "memory" | "trust";
@@ -43,6 +45,9 @@ export interface StatusInput {
   /** Where this folder stands with the Gate (gate.folder(cwd)). Adds the "This folder" row when given. */
   trust?: FolderTrust;
   where?: Where;
+  /** A Hermes helper may take jobs on this model: on Ollama, the row warns when the window Ollama really loads it with
+   *  is under Hermes's floor. fetch: how that is read (a stub in tests). */
+  hermes?: boolean; fetch?: typeof fetch;
 }
 
 const host = (u: string) => { try { return new URL(u).host; } catch { return u; } };
@@ -85,6 +90,8 @@ async function brainRow(i: StatusInput, w: Where): Promise<AbilityRow> {
   const bare = (s: string) => s.replace(/:latest$/, "");
   if (p.models?.length && !p.models.some(m => bare(m) === bare(b.model) || bare(m).endsWith("/" + bare(b.model))))
     return row("warn", `${label}: ${h} answers, but doesn't list this model`, say(w, "Pick one it has with /models.", "Pick one it has: elakyn models."), via);
+  if (i.hermes && isOllama(b)) { const need = HELPER_NEEDS.hermes.context, ctx = await ollamaContext(b.base, b.model, { fetch: i.fetch });
+    if (ctx.n !== undefined && ctx.n < need) return row("warn", `${label} · reachable at ${h}, but Ollama runs it with ${ctx.n.toLocaleString("en-US")} tokens of context, and my Hermes helpers need ${need.toLocaleString("en-US")}`, ollamaContextFix(b.model, 65_536), via); }
   return row("ok", `${label} · reachable at ${h}`, undefined, via);
 }
 

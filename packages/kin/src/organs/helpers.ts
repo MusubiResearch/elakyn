@@ -20,7 +20,8 @@ import type { SandboxMode } from "../sandbox.ts";
 import type { CoreBridge } from "../core.ts";
 import type { Gate } from "../gate.ts";
 import type { Organ, OrganHealth, OrganTool, ToolOutput } from "./organ.ts";
-import { loadProfiles, route, type Assignment, type ModelProfile } from "../route.ts";
+import { isOllama, ollamaContext } from "../ollama.ts";
+import { currentProfiles, route, type Assignment, type ModelProfile } from "../route.ts";
 import { applyChanges, chatRoutes, dropScratch, heldBack } from "../shuttle.ts";
 import { asData, runLeveled, type ArenaGate, type Level, type WildRun } from "../wild.ts";
 import type { NetProfile } from "../checkpoint.ts";
@@ -80,7 +81,7 @@ export class HelpersOrgan implements Organ {
   }
   /** The chat loop's question: would route() send this to a helper, and is it long or split enough to leave Kin's own turn? */
   preview(text: string): { go: boolean; plan: Assignment[] } {
-    const models = this.o.models?.() ?? Object.values(loadProfiles(join(this.o.home, "models.json")));
+    const models = this.o.models?.() ?? currentProfiles(join(this.o.home, "models.json"), this.o.baseOf);
     return chatRoutes(text, this.o.own(), models, this.o.have());
   }
   /** Run a plan from route(). Each helper works in its own copy. A file two parts both changed is held back.
@@ -124,7 +125,7 @@ export class HelpersOrgan implements Organ {
   }
   async call_tool(_name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolOutput> {
     const job = String(args.job), check = args.check as string | undefined, level = args.level as Level, network = args.network as NetProfile;
-    const models = this.o.models?.() ?? Object.values(loadProfiles(join(this.o.home, "models.json")));
+    const models = this.o.models?.() ?? currentProfiles(join(this.o.home, "models.json"), this.o.baseOf);
     const plan = route(job, this.o.own(), models, this.o.have(), { checked: !!check });
     const r = await this.execute({ job, check, level, network, plan }, signal);
     return { ok: r.ok, text: r.text };
@@ -151,7 +152,8 @@ export const helperInstalled = (bin: string, cwd: string, env: NodeJS.ProcessEnv
 export function hermesRunner(o: { core: CoreBridge; home: string; route: (ref: string) => Route; sandboxMode: () => SandboxMode; unsafe?: boolean;
   /** Kin's key relay and where Hermes's key comes from (its active account, else Kin's login for the provider). A keyed
    *  model is reached only through the relay: Hermes gets a local address and a placeholder, never the key. */
-  relay?: KeyRelay; keySource?: (agent: string, provider: string) => KeySource }): HelperRunner {
+  relay?: KeyRelay; keySource?: (agent: string, provider: string) => KeySource;
+  /** How Kin asks Ollama what window it really loads a model with (a stub in tests). */ fetch?: typeof fetch }): HelperRunner {
   return async (a, scratch, ctx, signal) => {
     if (a.helper !== "hermes") throw new Error(`${a.helper} isn't wired as a helper yet`);
     const route = o.route(a.model); let lease: Lease | undefined;
@@ -159,7 +161,10 @@ export function hermesRunner(o: { core: CoreBridge; home: string; route: (ref: s
       // its account, else Kin's login; a bare model on ELAKYN_BASE_URL (provider "env") is in no account, so its own key
       const viaEnv = () => ({ key: fallback, host, account: "system" });
       lease = relay.lease({ agent: "hermes", provider: route.provider, base: route.base, key: route.provider === "env" ? viaEnv : o.keySource?.("hermes", route.provider) ?? viaEnv }); }
-    const h = hermesHelper({ route, lease, home: mkdtempSync(join(o.home, "helper-")), cwd: scratch, core: o.core, gate: ctx.gate,
+    // Ollama's OpenAI-style endpoint ignores a requested context size: tell Hermes the window Ollama really loads (from the
+    // real address, never the relay's). Under Hermes's floor, hermesHelper refuses with the fix.
+    const context = isOllama(route) ? (await ollamaContext(route.base, route.model, { fetch: o.fetch, warm: true, signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]) })).n : undefined;
+    const h = hermesHelper({ route, lease, context, home: mkdtempSync(join(o.home, "helper-")), cwd: scratch, core: o.core, gate: ctx.gate,
       sandboxMode: o.sandboxMode(), unsafe: o.unsafe, level: ctx.level, checkpoint: ctx.checkpoint ? { socket: ctx.checkpoint.socket } : undefined });
     const stop = () => { void h.sleep(); }; signal.addEventListener("abort", stop, { once: true });
     try {
