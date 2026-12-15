@@ -31,5 +31,24 @@ assert.match(text, /^200 model says hi \/v1$/m, "the model is reachable through 
 assert.match(text, /^403 .*paste site/m, "a red host is blocked");
 assert.match(text, /^direct: E(CONNREFUSED|NETUNREACH|PERM|ACCES)/m, "no way around the checkpoint to the host's ports");
 assert.doesNotMatch(text, /internet: connected/, "no internet inside the sandbox");
+
+// two fenced helpers at once, each with the loopback port the OS picked for it: both reach their model through their own
+// bridge, and neither can reach the other's (on Seatbelt each profile names only its own port; bwrap has its own loopback)
+{ const { freeLoopbackPort } = await import("../src/organs/pipes.ts");
+  const ports = await Promise.all([freeLoopbackPort(), freeLoopbackPort()]); assert.notEqual(ports[0].port, ports[1].port);
+  const cps = await Promise.all([0, 1].map(i => openCheckpoint({ home, job: `live pair ${i}`, profile: "locked", model: ["127.0.0.1"] })));
+  const kid = (other: number) => `const http=require("node:http"),net=require("node:net");const u=new URL(process.env.HTTP_PROXY);
+const g=t=>new Promise(r=>{http.get({host:u.hostname,port:u.port,path:t,headers:{Host:new URL(t).host}},s=>{let b="";s.on("data",d=>b+=d);s.on("end",()=>r(s.statusCode+" "+b))}).on("error",e=>r("err "+e.code))});
+const peer=()=>new Promise(r=>{const s=net.connect(${other},"127.0.0.1",()=>{s.destroy();r("peer: connected")});s.on("error",e=>r("peer: "+e.code))});
+(async()=>{await new Promise(r=>setTimeout(r,500));console.log(await g("http://127.0.0.1:${port}/pair"));console.log(await peer())})();`;
+  const run = (i: number) => { const mine = ports[i].port, other = ports[1 - i].port;
+    const w2 = wrap(process.execPath, ["--experimental-strip-types", "--no-warnings", bridge, cps[i].socket, String(mine), "--", process.execPath, "-e", kid(other)],
+      { mode: "workspace", workspace: ws, network: false, loopback: mine, state: [dirname(cps[i].socket)], readable: [dirname(bridge), dirname(process.execPath)] });
+    return new Promise<string>(res => { const p = spawn(w2.bin, w2.args, { cwd: ws, env: { PATH: process.env.PATH!, ...w2.env } }); let t = ""; p.stdout.on("data", d => t += d); p.stderr.on("data", d => t += d); p.on("exit", () => res(t)); }); };
+  const outs = await Promise.all([run(0), run(1)]); console.log(outs.map(o => o.trim()).join("\n"));
+  for (const o of outs) { assert.match(o, /^200 model says hi \/pair$/m, "each helper reaches its model through its own bridge, at the same time");
+    assert.match(o, /^peer: E(CONNREFUSED|NETUNREACH|PERM|ACCES)/m, "a helper can't reach another helper's bridge port"); }
+  for (const c of cps) await c.close(); for (const p of ports) p.release(); }
+
 await j.close(); up.close(); assert.ok(j.watcher.verify());
 console.log(`live-checkpoint-fence: ok (${backend})`);

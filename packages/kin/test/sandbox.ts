@@ -22,6 +22,13 @@ assert.match(wrap("/bin/sh", [], { mode: "workspace", workspace: "/" }, "none").
 // the checkpoint bridge's port, and only that port, on Seatbelt's shared loopback
 { const prof = (l?: number) => { const w = wrap("/bin/sh", [], { mode: "workspace", workspace: "/tmp", network: false, loopback: l }, "seatbelt"); return w.args[w.args.indexOf("-p") + 1]; };
   assert.match(prof(18118), /\(allow network-outbound \(remote ip "localhost:18118"\)\)/); assert.doesNotMatch(prof(), /localhost/); assert.doesNotMatch(prof(70000), /localhost/); }
+// two helpers at once, each on the port the OS gave it: each profile names its own port and never the other's
+{ const { freeLoopbackPort } = await import("../src/organs/pipes.ts");
+  const [a, b] = await Promise.all([freeLoopbackPort(), freeLoopbackPort()]); assert.notEqual(a.port, b.port, "two helpers never share a bridge port");
+  const prof = (l: number) => { const w = wrap("/bin/sh", [], { mode: "workspace", workspace: "/tmp", network: false, loopback: l }, "seatbelt"); return w.args[w.args.indexOf("-p") + 1]; };
+  for (const [mine, other] of [[a.port, b.port], [b.port, a.port]]) { const t = prof(mine);
+    assert.equal((t.match(/localhost:\d+/g) ?? []).length, 2, "one bind rule and one connect rule"); assert.ok(t.includes(`localhost:${mine}"`)); assert.ok(!t.includes(`localhost:${other}"`)); }
+  a.release(); b.release(); }
 
 const d = detect(true); console.log("sandbox backend:", d.backend, "-", d.detail);
 if (d.backend === "none") { // CI's Linux and macOS jobs set ELAKYN_REQUIRE_SANDBOX so a missing fence fails instead of skipping

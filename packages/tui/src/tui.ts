@@ -3,7 +3,7 @@
 // (ELAKYN_BASE_URL / ELAKYN_MODEL / ELAKYN_API_KEY pick the model; ELAKYN_MODELS="a,b,c" seeds the model list)
 import { createCliRenderer } from "@opentui/core"; import { join, relative, resolve } from "node:path"; import { readdirSync, readFileSync, statSync } from "node:fs";
 import { App, type Slash } from "./app.ts"; import { applyTheme, palettes, theme } from "./theme.ts"; import { writeFileSync, mkdirSync } from "node:fs";
-import { DiskCore, defaultHome, Goals, GOAL_MAX_TURNS, parseGoal, describeGoal, driveGoal, ModelLoop, Gate, wake, Idle, dreamJob, SkillStore, reflectJob, Pool, poolJob, poolList, loadProfiles, profileOf, tidyJob, prepJob, SessionStore, Rewind, ago, type Msg,
+import { DiskCore, defaultHome, Goals, GOAL_MAX_TURNS, parseGoal, describeGoal, driveGoal, ModelLoop, Gate, wake, Idle, dreamJob, SkillStore, reflectJob, Pool, poolJob, poolList, ownProfile, tidyJob, prepJob, SessionStore, Rewind, ago, type Msg,
   Accounts, Catalog, defaultKeyring, clean, hasSecret, redactSecrets, modeFrom, describeSandbox, detectSandbox, MODES, type SandboxMode,
   WebAccess, WEB_PROVIDERS, loadWebChoice, saveWebChoice, webKeyId, checkSecret, TrustStore, brainAdvice, isNetworkError, keyRelay } from "../../kin/src/index.ts";
 import { Body, kinTurn, showStatus, trustQuestion, stepThread, toolLabel, toolSummary } from "./body.ts"; import { stepVia, type OrganStep } from "../../kin/src/index.ts"; import type { AgentStepHandle } from "./app.ts"; import { SLASH } from "./commands.ts";
@@ -49,7 +49,7 @@ const accounts = new Accounts({ home: defaultHome(), keyring, journal: (k, b) =>
 loop.setRouter(ref => accounts.route(ref)); if (accounts.defaultModel) loop.setModel(accounts.defaultModel); const histories = new Map<string, Msg[]>(); const hist = (t: string) => histories.get(t) ?? (histories.set(t, []), histories.get(t)!);
 // her hands: the organs (Hermes's file, search and shell tools for now), started on first use. ELAKYN_TOOLS=off answers without them.
 const body = new Body({ core, gate, cwd: process.cwd(), home: defaultHome(), keyring, sandbox: () => sandboxMode, unsafe,
-  helpers: { pool, route: ref => loop.route(ref), keys: { relay: keyRelay((k, b) => core.journal(k, b)), source: (ag, p) => accounts.keySource(ag, p) }, own: () => loadProfiles(join(defaultHome(), "models.json"))[loop.modelName] ?? profileOf(loop.modelName, { local: /^(ollama|lmstudio|llamacpp)\//.test(loop.modelName) }) } }); let toldWeaker = false;
+  helpers: { pool, route: ref => loop.route(ref), keys: { relay: keyRelay((k, b) => core.journal(k, b)), source: (ag, p) => accounts.keySource(ag, p) }, own: () => ownProfile(join(defaultHome(), "models.json"), loop.modelName, ref => loop.route(ref).base) } }); let toldWeaker = false;
 // off for this launch (ELAKYN_TOOLS=off), or because you chose in setup not to let her drive Hermes Agent's tools
 const toolsOff = () => process.env.ELAKYN_TOOLS === "off" ? "tools are off for this launch (ELAKYN_TOOLS=off)"
   : prefs.control?.hermes === false ? "tools are off: you chose in setup not to let me use Hermes Agent's tools" : undefined;

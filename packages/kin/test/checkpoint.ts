@@ -51,6 +51,16 @@ const out = await new Promise<string>(res => { const p = spawn(process.execPath,
 assert.match(out, /^200 hi \/ok 0$/m); assert.match(out, /^403 .*request catcher/m); await j.close();
 assert.ok(j.watcher.sightings.some(s => s.host === "webhook.site" && s.flag === "red"));
 
+// two helpers' bridges at once, each on the port the OS picked for it (they used to share 18118/18119 and would clash)
+{ const { freeLoopbackPort } = await import("../src/organs/pipes.ts");
+  const ports = await Promise.all([freeLoopbackPort(), freeLoopbackPort()]); assert.notEqual(ports[0].port, ports[1].port);
+  const cps = await Promise.all([0, 1].map(i => openCheckpoint({ home, job: `two bridges ${i}`, profile: "locked", model: ["127.0.0.1"] })));
+  const one = `const http=require("node:http");const u=new URL(process.env.HTTP_PROXY);http.get({host:u.hostname,port:u.port,path:"http://127.0.0.1:${upPort}/two",headers:{Host:"127.0.0.1"}},s=>{let b="";s.on("data",d=>b+=d);s.on("end",()=>console.log(u.port+" "+s.statusCode+" "+b))}).on("error",e=>console.log("err "+e.message));`;
+  const run = (i: number) => new Promise<string>(res => { const p = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", bridge, cps[i].socket, String(ports[i].port), "--", process.execPath, "-e", one]); let t = ""; p.stdout.on("data", d => t += d); p.stderr.on("data", d => t += d); p.on("exit", () => res(t)); });
+  const outs = await Promise.all([run(0), run(1)]);
+  outs.forEach((o, i) => assert.match(o, new RegExp(`^${ports[i].port} 200 hi /two 0$`, "m"), `bridge ${i} on its own port reached its checkpoint: ${o}`));
+  for (const c of cps) await c.close(); for (const p of ports) p.release(); }
+
 // the debrief: Kin coaches; she doesn't take over
 const f = review(j.watcher.sightings); assert.ok(f.some(x => x.outcome === "blocked" && x.what.includes("webhook.site")));
 const small = debrief(f, { tier: "small", facts: ["the tests live in test/"] });

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Small local models can help again.** Setup's tool check was only printed, so a small local brain never qualified for a helper and every hand-off came back "no helper fits". Setup now keeps the result in `~/.elakyn/models.json`, where hand-offs read it, stamped with the model's address. Pick another model or point the base URL somewhere else and the old pass no longer counts until setup checks again.
+- **Hermes is told the real context size on Ollama.** Ollama's OpenAI-style endpoint ignores the context size Hermes asked for, so Hermes believed it had 64K while Ollama ran the model at 16K. Kin now asks Ollama what it really loaded (or what the model's Modelfile sets) and tells Hermes that number. A model under Hermes's 64K floor isn't given to Hermes, and `/status` says so with the fix: a Modelfile alias with `PARAMETER num_ctx 65536` (or `OLLAMA_CONTEXT_LENGTH=65536` for the whole server).
+- **Two helpers can run at once on macOS.** Each helper and MCP server with network now gets its own loopback port for its checkpoint bridge, picked by the system, instead of sharing 18118 and 18119. Seatbelt shares the Mac's loopback, so the shared ports would have clashed; each sandbox's rule names only its own port.
+
 ## 0.13.0 (2026-12-12)
 
 - **Agents at a glance.** The sidebar has an **agents** section: Hermes Agent and OpenCode (and the Hermes helpers behind a hand-off), each with one short line on what it's doing right now (`run npm test`, with its thread when that fits), or idle, down or not installed. Click one twice (or double-click), or use `/agents` or `/agent <name>`, to watch it work in its own view: every step this launch with its thread, time, fence, journal number and cleaned output. The view is read-only; Kin still holds the keys and every permission goes through her Gate. `esc` goes back. The dashboard names the agent running a working thread's step.
