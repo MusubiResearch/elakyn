@@ -2,7 +2,7 @@
 
 This guide is for anyone who wants to work on Elakyn: a contributor, a fork, or a maintainer coming back after a break. It covers how the code is laid out, the rules that must not break, how to test against a real local model, where things stand, and how to claim a roadmap item.
 
-Read these too: [architecture.md](architecture.md) (the parts and a turn, with a diagram), [security-model.md](security-model.md) (the fence), [roadmap.md](roadmap.md) (what's next), [known-issues.md](known-issues.md) (what's rough), [decisions/](decisions/) (why things are the way they are), and [AGENTS.md](../AGENTS.md) if you work with a coding agent.
+Read these too: [architecture.md](architecture.md) (the parts and a turn, with a diagram), [security-model.md](security-model.md) (the fence), [roadmap.md](roadmap.md) (what's next), [known-issues.md](known-issues.md) (what's rough), [decisions/](decisions/) (why things are the way they are), [privacy.md](privacy.md) (what Elakyn sends), [GOVERNANCE.md](../GOVERNANCE.md) (who decides), and [AGENTS.md](../AGENTS.md) if you work with a coding agent.
 
 ## Architecture map
 

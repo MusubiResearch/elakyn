@@ -124,6 +124,7 @@ Every command, key, environment variable and file is in **[docs/configuration.md
 | [Configuration](docs/configuration.md) | Slash commands, dashboard keys, the CLI, environment variables, the files in `~/.elakyn` |
 | [Architecture](docs/architecture.md) | Kin, her organs and the Gate: the parts, what happens in a turn, the principles |
 | [Security model](docs/security-model.md) | The layers of the fence, what isn't done yet, helper levels and wild mode |
+| [What Elakyn sends](docs/privacy.md) | Every network call Elakyn makes, when, and how to turn it off. No telemetry |
 | [Roadmap](docs/roadmap.md) | The plan: phases P1–P4 with sizes and what "done" means, and the prior art |
 | [Picking up the work](docs/handoff.md) | Architecture map, the rules that must not break, live testing with Ollama, how to claim an item |
 | [Known issues](docs/known-issues.md) | Rough edges we know about, and which roadmap item fixes each |
@@ -150,9 +151,20 @@ Every coding agent ships its own permissions, its own memory and its own habits.
 
 The plan is public. [docs/roadmap.md](docs/roadmap.md) lists what's left, phase by phase, with an effort size and a "done when" line for each item. [docs/handoff.md](docs/handoff.md) explains how to pick up the work, [docs/known-issues.md](docs/known-issues.md) lists what's rough today, and [docs/decisions/](docs/decisions/README.md) records why things are the way they are. To take an item, open an issue with the **Roadmap item** template.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Coding agents working on this repo should read [AGENTS.md](AGENTS.md) first.
+See [CONTRIBUTING.md](CONTRIBUTING.md), and [GOVERNANCE.md](GOVERNANCE.md) for how decisions are made. Coding agents working on this repo should read [AGENTS.md](AGENTS.md) first.
 
 The screenshots in this README are drawn by the app itself: `packages/tui/scripts/readme-shots.sh` drives the real terminal app off-screen with sample content and writes them to `docs/img` (it needs Bun, Python 3 with Pillow, and the DejaVu Sans Mono font).
+
+## Openness
+
+Everything is public, and there's nothing hosted to sign up for:
+
+- **All the code**, under Apache-2.0. There's no closed component, server or paid tier. You bring your own model and keys, and local models work.
+- **No telemetry.** [docs/privacy.md](docs/privacy.md) lists every network call Elakyn makes and how to turn each off.
+- **The plan and its rough edges:** [roadmap](docs/roadmap.md), [known issues](docs/known-issues.md) and [decisions](docs/decisions/README.md), including the open ones.
+- **How it's run:** [GOVERNANCE.md](GOVERNANCE.md), [CONTRIBUTING.md](CONTRIBUTING.md), and public issues. GitHub Discussions isn't turned on; use an issue.
+- **Releases:** [CHANGELOG.md](CHANGELOG.md), the release workflow in `.github/workflows/release.yml`, and minisign-signed checksums whose public key is pinned in `scripts/install.sh`.
+- **Security:** private reports through [SECURITY.md](SECURITY.md), and the fence in [docs/security-model.md](docs/security-model.md).
 
 ## Security
 
